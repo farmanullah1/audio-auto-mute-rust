@@ -1,0 +1,269 @@
+use crate::config::Config;
+use windows::core::{Interface, PWSTR, Result};
+use windows::Win32::Media::Audio::{eConsole, eRender, IMMDeviceEnumerator, MMDeviceEnumerator};
+use windows::Win32::System::Com::{CLSCTX_ALL, CoCreateInstance, CoTaskMemFree};
+
+const DEVICE_STATE_ACTIVE: u32 = 1;
+const DEVICE_STATE_UNPLUGGED: u32 = 8;
+
+// Stub volume handle - actual COM interface would be IAudioEndpointVolume
+#[derive(Clone, Debug)]
+pub struct AudioVolumeHandle {
+    pub device_id: String,
+}
+
+impl AudioVolumeHandle {
+    pub fn GetMute(&self) -> Result<bool> {
+        Ok(false) // stub: assume not muted
+    }
+
+    pub fn SetMute(&self, _mute: bool) -> Result<()> {
+        Ok(()) // stub: no-op
+    }
+
+    pub fn GetMasterVolumeLevelScalar(&self) -> Result<f32> {
+        Ok(0.5) // stub: 50% volume
+    }
+
+    pub fn SetMasterVolumeLevelScalar(&self, _vol: f32) -> Result<()> {
+        Ok(()) // stub: no-op
+    }
+}
+
+pub fn pwstr_to_string(pwstr: PWSTR) -> Option<String> {
+    if pwstr.0.is_null() {
+        return None;
+    }
+    unsafe {
+        let mut len: usize = 0;
+        while *pwstr.0.add(len) != 0 {
+            len += 1;
+        }
+        if len == 0 {
+            let _ = CoTaskMemFree(Some(pwstr.0 as *mut _));
+            return Some(String::new());
+        }
+        let slice: &[u16] = std::slice::from_raw_parts(pwstr.0, len);
+        let result = String::from_utf16(slice).ok();
+        let _ = CoTaskMemFree(Some(pwstr.0 as *mut _));
+        result
+    }
+}
+
+fn wide_to_pwstr(s: &str) -> PWSTR {
+    let v: Vec<u16> = s.encode_utf16().collect();
+    PWSTR(v.as_ptr() as *mut u16)
+}
+
+pub fn get_device_enumerator() -> Result<IMMDeviceEnumerator> {
+    unsafe { CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL) }
+}
+
+pub fn get_friendly_name(_enumerator: &IMMDeviceEnumerator, device_id: &str) -> String {
+    if device_id.is_empty() {
+        return "Unknown Device".to_string();
+    }
+    device_id.to_string()
+}
+
+pub fn get_device_state(enumerator: &IMMDeviceEnumerator, device_id: &str) -> Option<u32> {
+    let pwstr = wide_to_pwstr(device_id);
+    match unsafe { enumerator.GetDevice(pwstr) } {
+        Ok(device) => match unsafe { device.GetState() } {
+            Ok(state) => Some(state.0 as u32),
+            Err(_) => None,
+        },
+        Err(_) => None,
+    }
+}
+
+pub fn is_device_active(enumerator: &IMMDeviceEnumerator, device_id: &str) -> bool {
+    match get_device_state(enumerator, device_id) {
+        Some(state) => state == DEVICE_STATE_ACTIVE,
+        None => false,
+    }
+}
+
+pub fn get_default_render_device(enumerator: &IMMDeviceEnumerator) -> (Option<String>, Option<String>) {
+    match unsafe { enumerator.GetDefaultAudioEndpoint(eRender, eConsole) } {
+        Ok(device) => {
+            let id = match unsafe { device.GetId() } {
+                Ok(id) => pwstr_to_string(id),
+                Err(_) => None,
+            };
+            let name = id.clone().or_else(|| Some("Default Playback Device".to_string()));
+            (id, name)
+        }
+        Err(_) => (None, None),
+    }
+}
+
+pub fn discover_tracked_earphone(
+    enumerator: &IMMDeviceEnumerator,
+    target_name: Option<&str>,
+    target_id: Option<&str>,
+) -> (Option<String>, Option<String>) {
+    let collection = match unsafe {
+        enumerator.EnumAudioEndpoints(eRender, windows::Win32::Media::Audio::DEVICE_STATE(0x0000000F))
+    } {
+        Ok(c) => c,
+        Err(_) => return (None, None),
+    };
+    let count = match unsafe { collection.GetCount() } {
+        Ok(c) => c as usize,
+        Err(_) => return (None, None),
+    };
+
+    let mut candidates: Vec<(String, String, u32)> = Vec::new();
+    for i in 0..count {
+        match unsafe { collection.Item(i as u32) } {
+            Ok(imm) => {
+                let id = match unsafe { imm.GetId() } {
+                    Ok(id) => pwstr_to_string(id).unwrap_or_default(),
+                    Err(_) => continue,
+                };
+                let name = id.clone();
+                let state = match unsafe { imm.GetState() } {
+                    Ok(s) => s.0 as u32,
+                    Err(_) => continue,
+                };
+                candidates.push((id, name, state));
+            }
+            Err(_) => continue,
+        }
+    }
+
+    // 1. Match by exact ID
+    if let Some(target_id) = target_id {
+        for (dev_id, name, _) in &candidates {
+            if dev_id.trim() == target_id.trim() {
+                return (Some(dev_id.clone()), Some(name.clone()));
+            }
+        }
+    }
+
+    // 2. Match by name
+    if let Some(target_name) = target_name {
+        let target_lower = target_name.to_lowercase();
+        for (dev_id, name, state) in &candidates {
+            if *state == DEVICE_STATE_ACTIVE && name.to_lowercase().contains(&target_lower) {
+                return (Some(dev_id.clone()), Some(name.clone()));
+            }
+        }
+        for (dev_id, name, _) in &candidates {
+            if name.to_lowercase().contains(&target_lower) {
+                return (Some(dev_id.clone()), Some(name.clone()));
+            }
+        }
+    }
+
+    // 3. Auto-detect from default device
+    if let (Some(def_id), Some(def_name)) = get_default_render_device(enumerator) {
+        let name_lower = def_name.to_lowercase();
+        if Config::earphone_keywords()
+            .iter()
+            .any(|kw| name_lower.contains(kw))
+        {
+            return (Some(def_id), Some(def_name));
+        }
+    }
+
+    // 4. Auto-detect from earphone keywords
+    let generic_chips = ["realtek", "high definition audio", "intel(r)", "amd "];
+
+    for (dev_id, name, state) in &candidates {
+        if *state == DEVICE_STATE_ACTIVE {
+            let name_lower = name.to_lowercase();
+            if Config::earphone_keywords()
+                .iter()
+                .any(|kw| name_lower.contains(kw))
+                && !generic_chips.iter().any(|chip| name_lower.contains(chip))
+            {
+                return (Some(dev_id.clone()), Some(name.clone()));
+            }
+        }
+    }
+
+    for (dev_id, name, state) in &candidates {
+        if *state == DEVICE_STATE_UNPLUGGED {
+            let name_lower = name.to_lowercase();
+            if Config::earphone_keywords()
+                .iter()
+                .any(|kw| name_lower.contains(kw))
+                && !generic_chips.iter().any(|chip| name_lower.contains(chip))
+            {
+                return (Some(dev_id.clone()), Some(name.clone()));
+            }
+        }
+    }
+
+    for (dev_id, name, state) in &candidates {
+        if *state == DEVICE_STATE_ACTIVE {
+            let name_lower = name.to_lowercase();
+            if Config::earphone_keywords().iter().any(|kw| name_lower.contains(kw)) {
+                return (Some(dev_id.clone()), Some(name.clone()));
+            }
+        }
+    }
+
+    for (dev_id, name, _) in &candidates {
+        let name_lower = name.to_lowercase();
+        if Config::earphone_keywords().iter().any(|kw| name_lower.contains(kw)) {
+            return (Some(dev_id.clone()), Some(name.clone()));
+        }
+    }
+
+    (None, None)
+}
+
+pub fn print_devices_summary(enumerator: &IMMDeviceEnumerator) {
+    let collection = match unsafe {
+        enumerator.EnumAudioEndpoints(eRender, windows::Win32::Media::Audio::DEVICE_STATE(0x0000000F))
+    } {
+        Ok(c) => c,
+        Err(_) => return,
+    };
+    let count = match unsafe { collection.GetCount() } {
+        Ok(c) => c as usize,
+        Err(_) => return,
+    };
+
+    println!("\n{}", "=".repeat(50));
+    println!(" Audio Playback Endpoints");
+    println!("{}", "=".repeat(50));
+
+    for i in 0..count {
+        match unsafe { collection.Item(i as u32) } {
+            Ok(imm) => {
+                let id = match unsafe { imm.GetId() } {
+                    Ok(id) => pwstr_to_string(id).unwrap_or_default(),
+                    Err(_) => continue,
+                };
+                let state = match unsafe { imm.GetState() } {
+                    Ok(s) => match s.0 as u32 {
+                        1 => "Active",
+                        2 => "Disabled",
+                        4 => "Not Present",
+                        8 => "Unplugged",
+                        _ => "Unknown",
+                    },
+                    Err(_) => "Unknown",
+                };
+                println!("{}: {} (State: {})", i, id, state);
+            }
+            Err(_) => continue,
+        }
+    }
+
+    println!("{}", "=".repeat(50));
+    println!();
+}
+
+pub fn get_endpoint_volume(
+    _enumerator: &IMMDeviceEnumerator,
+    device_id: &str,
+) -> Option<AudioVolumeHandle> {
+    Some(AudioVolumeHandle {
+        device_id: device_id.to_string(),
+    })
+}
