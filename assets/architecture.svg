@@ -1,0 +1,73 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="800" height="500" viewBox="0 0 800 500">
+  <rect width="800" height="500" fill="#1e1e1e"/>
+  <text x="400" y="35" font-family="Segoe UI, sans-serif" font-size="22" fill="#ffffff" font-weight="bold" text-anchor="middle">Audio Guardian Rust - System Architecture</text>
+  
+  <!-- GUI Layer -->
+  <rect x="20" y="60" width="240" height="120" fill="#0078d4" rx="8"/>
+  <text x="140" y="85" font-family="Segoe UI, sans-serif" font-size="16" fill="#ffffff" font-weight="bold" text-anchor="middle">GUI Layer</text>
+  <text x="140" y="105" font-family="Segoe UI, sans-serif" font-size="12" fill="#e8f5e9" text-anchor="middle">eframe / egui</text>
+  <text x="140" y="125" font-family="Segoe UI, sans-serif" font-size="12" fill="#e8f5e9" text-anchor="middle">Status + Settings</text>
+  <text x="140" y="145" font-family="Segoe UI, sans-serif" font-size="12" fill="#e8f5e9" text-anchor="middle">Theme, Tray, Hotkey</text>
+  
+  <!-- CLI Layer -->
+  <rect x="540" y="60" width="240" height="120" fill="#0078d4" rx="8"/>
+  <text x="660" y="85" font-family="Segoe UI, sans-serif" font-size="16" fill="#ffffff" font-weight="bold" text-anchor="middle">CLI Layer</text>
+  <text x="660" y="105" font-family="Segoe UI, sans-serif" font-size="12" fill="#e8f5e9" text-anchor="middle">clap argument parsing</text>
+  <text x="660" y="125" font-family="Segoe UI, sans-serif" font-size="12" fill="#e8f5e9" text-anchor="middle">--gui / --list-devices</text>
+  <text x="660" y="145" font-family="Segoe UI, sans-serif" font-size="12" fill="#e8f5e9" text-anchor="middle">--test-mute / --battery</text>
+  
+  <!-- Core Logic -->
+  <rect x="280" y="210" width="240" height="160" fill="#2d2d2d" rx="8"/>
+  <text x="400" y="235" font-family="Segoe UI, sans-serif" font-size="16" fill="#ffffff" font-weight="bold" text-anchor="middle">AudioAutoMuteMonitor</text>
+  <text x="400" y="255" font-family="Segoe UI, sans-serif" font-size="12" fill="#cccccc" text-anchor="middle">State machine logic</text>
+  <text x="400" y="270" font-family="Segoe UI, sans-serif" font-size="12" fill="#cccccc" text-anchor="middle">Disconnect → Mute logic</text>
+  <text x="400" y="285" font-family="Segoe UI, sans-serif" font-size="12" fill="#cccccc" text-anchor="middle">Reconnect → Restore logic</text>
+  <text x="400" y="300" font-family="Segoe UI, sans-serif" font-size="12" fill="#cccccc" text-anchor="middle">Heartbeat polling (500ms)</text>
+  <text x="400" y="320" font-family="Segoe UI, sans-serif" font-size="12" fill="#cccccc" text-anchor="middle">Battery query via cfgmgr32</text>
+  <text x="400" y="340" font-family="Segoe UI, sans-serif" font-size="12" fill="#cccccc" text-anchor="middle">App-specific mute (ISimpleAudioVolume)</text>
+  
+  <!-- Audio Layer -->
+  <rect x="20" y="210" width="240" height="160" fill="#2d2d2d" rx="8"/>
+  <text x="140" y="235" font-family="Segoe UI, sans-serif" font-size="16" fill="#ffffff" font-weight="bold" text-anchor="middle">Audio Layer</text>
+  <text x="140" y="255" font-family="Segoe UI, sans-serif" font-size="12" fill="#cccccc" text-anchor="middle">IAudioEndpointVolume COM</text>
+  <text x="140" y="270" font-family="Segoe UI, sans-serif" font-size="12" fill="#cccccc" text-anchor="middle">IMMDeviceEnumerator</text>
+  <text x="140" y="285" font-family="Segoe UI, sans-serif" font-size="12" fill="#cccccc" text-anchor="middle">GetMute / SetMute</text>
+  <text x="140" y="300" font-family="Segoe UI, sans-serif" font-size="12" fill="#cccccc" text-anchor="middle">GetMasterVolumeLevelScalar</text>
+  
+  <!-- Battery Layer -->
+  <rect x="540" y="210" width="240" height="160" fill="#2d2d2d" rx="8"/>
+  <text x="660" y="235" font-family="Segoe UI, sans-serif" font-size="16" fill="#ffffff" font-weight="bold" text-anchor="middle">Battery Layer</text>
+  <text x="660" y="255" font-family="Segoe UI, sans-serif" font-size="12" fill="#cccccc" text-anchor="middle">Bluetooth LE battery query</text>
+  <text x="660" y="270" font-family="Segoe UI, sans-serif" font-size="12" fill="#cccccc" text-anchor="middle">cfgmgr32 CM_Get_DevNode_Property</text>
+  <text x="660" y="285" font-family="Segoe UI, sans-serif" font-size="12" fill="#cccccc" text-anchor="middle">Left / Right / Case / Overall</text>
+  <text x="660" y="300" font-family="Segoe UI, sans-serif" font-size="12" fill="#cccccc" text-anchor="middle">Charging status detection</text>
+  
+  <!-- Config Layer -->
+  <rect x="280" y="390" width="240" height="90" fill="#2d2d2d" rx="8"/>
+  <text x="400" y="415" font-family="Segoe UI, sans-serif" font-size="16" fill="#ffffff" font-weight="bold" text-anchor="middle">Configuration</text>
+  <text x="400" y="435" font-family="Segoe UI, sans-serif" font-size="12" fill="#cccccc" text-anchor="middle">JSON persistence (%APPDATA%)</text>
+  <text x="400" y="450" font-family="Segoe UI, sans-serif" font-size="12" fill="#cccccc" text-anchor="middle">Validation + defaults</text>
+  <text x="400" y="465" font-family="Segoe UI, sans-serif" font-size="12" fill="#cccccc" text-anchor="middle">Per-device profiles</text>
+  
+  <!-- Notifications Layer -->
+  <rect x="20" y="390" width="240" height="90" fill="#2d2d2d" rx="8"/>
+  <text x="140" y="415" font-family="Segoe UI, sans-serif" font-size="16" fill="#ffffff" font-weight="bold" text-anchor="middle">Notifications</text>
+  <text x="140" y="435" font-family="Segoe UI, sans-serif" font-size="12" fill="#cccccc" text-anchor="middle">Windows toast (WinRT)</text>
+  <text x="140" y="450" font-family="Segoe UI, sans-serif" font-size="12" fill="#cccccc" text-anchor="middle">Media pause key</text>
+  <text x="140" y="465" font-family="Segoe UI, sans-serif" font-size="12" fill="#cccccc" text-anchor="middle">File logging</text>
+  
+  <!-- Arrows -->
+  <path d="M 140 180 Q 140 200 140 205" stroke="#0078d4" stroke-width="2" fill="none" marker-end="url(#arrowhead)"/>
+  <path d="M 660 180 Q 660 200 660 205" stroke="#0078d4" stroke-width="2" fill="none" marker-end="url(#arrowhead)"/>
+  <path d="M 400 370 Q 400 390 400 395" stroke="#0078d4" stroke-width="2" fill="none" marker-end="url(#arrowhead)"/>
+  <path d="M 140 370 Q 140 390 140 395" stroke="#0078d4" stroke-width="2" fill="none" marker-end="url(#arrowhead)"/>
+  <path d="M 660 370 Q 660 390 660 395" stroke="#0078d4" stroke-width="2" fill="none" marker-end="url(#arrowhead)"/>
+  <path d="M 140 270 Q 260 270 275 290" stroke="#0078d4" stroke-width="2" fill="none" marker-end="url(#arrowhead)"/>
+  <path d="M 660 270 Q 540 270 525 290" stroke="#0078d4" stroke-width="2" fill="none" marker-end="url(#arrowhead)"/>
+  
+  <defs>
+    <marker id="arrowhead" markerWidth="10" markerHeight="7" refX="0" refY="3.5" orient="auto">
+      <polygon points="0 0, 10 3.5, 0 7" fill="#0078d4"/>
+    </marker>
+  </defs>
+</svg>

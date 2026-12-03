@@ -1,0 +1,45 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="800" height="500" viewBox="0 0 800 500">
+  <rect width="800" height="500" fill="#1e1e1e"/>
+  <rect x="20" y="20" width="760" height="60" fill="#2d2d2d" rx="8"/>
+  <text x="40" y="50" font-family="Segoe UI, sans-serif" font-size="24" fill="#ffffff" font-weight="bold">Audio Guardian - Status</text>
+  <text x="40" y="70" font-family="Segoe UI, sans-serif" font-size="14" fill="#cccccc">Audio will mute when earphones disconnect</text>
+  
+  <!-- Armed Banner -->
+  <rect x="20" y="100" width="760" height="50" fill="#2e7d32" rx="6"/>
+  <circle x="50" y="125" r="8" fill="#4caf50"/>
+  <text x="70" y="130" font-family="Segoe UI, sans-serif" font-size="16" fill="#ffffff" font-weight="bold">PROTECTION ARMED</text>
+  <text x="220" y="130" font-family="Segoe UI, sans-serif" font-size="14" fill="#e8f5e9">Audio will mute on earphone disconnect</text>
+  
+  <!-- Earphones Card -->
+  <rect x="20" y="170" width="360" height="140" fill="#2d2d2d" rx="8"/>
+  <text x="40" y="195" font-family="Segoe UI, sans-serif" font-size="18" fill="#ffffff" font-weight="bold">Earphones</text>
+  <circle x="60" y="230" r="12" fill="#4caf50"/>
+  <text x="90" y="235" font-family="Segoe UI, sans-serif" font-size="14" fill="#ffffff">Connected</text>
+  <text x="40" y="260" font-family="Segoe UI, sans-serif" font-size="14" fill="#cccccc">Device: RONiN ECLIPSE</text>
+  <text x="40" y="285" font-family="Segoe UI, sans-serif" font-size="16" fill="#ffffff">Battery Levels</text>
+  <rect x="40" y="300" width="280" height="20" fill="#3d3d3d" rx="4"/>
+  <rect x="40" y="300" width="168" height="20" fill="#4caf50" rx="4"/>
+  <text x="330" y="315" font-family="Segoe UI, sans-serif" font-size="14" fill="#ffffff">60%</text>
+  
+  <!-- Default Output Card -->
+  <rect x="400" y="170" width="380" height="140" fill="#2d2d2d" rx="8"/>
+  <text x="420" y="195" font-family="Segoe UI, sans-serif" font-size="18" fill="#ffffff" font-weight="bold">Default Output</text>
+  <circle x="440" y="230" r="12" fill="#ffffff"/>
+  <text x="470" y="235" font-family="Segoe UI, sans-serif" font-size="14" fill="#ffffff">Speakers</text>
+  <text x="420" y="260" font-family="Segoe UI, sans-serif" font-size="14" fill="#cccccc">Status: Active</text>
+  
+  <!-- Protection Card -->
+  <rect x="20" y="330" width="360" height="140" fill="#2d2d2d" rx="8"/>
+  <text x="40" y="355" font-family="Segoe UI, sans-serif" font-size="18" fill="#ffffff" font-weight="bold">Audio Protection</text>
+  <text x="40" y="380" font-family="Segoe UI, sans-serif" font-size="14" fill="#cccccc">Status: Armed</text>
+  <text x="40" y="405" font-family="Segoe UI, sans-serif" font-size="14" fill="#cccccc">Mute-on-disconnect: Enabled</text>
+  <text x="40" y="430" font-family="Segoe UI, sans-serif" font-size="14" fill="#cccccc">Desktop Notification: Enabled</text>
+  <text x="40" y="455" font-family="Segoe UI, sans-serif" font-size="14" fill="#cccccc">Safe Volume Cap: 60%</text>
+  
+  <!-- Test Button -->
+  <rect x="400" y="330" width="380" height="140" fill="#2d2d2d" rx="8"/>
+  <text x="420" y="355" font-family="Segoe UI, sans-serif" font-size="18" fill="#ffffff" font-weight="bold">Test Audio Control</text>
+  <text x="420" y="385" font-family="Segoe UI, sans-serif" font-size="14" fill="#cccccc">Test mute/unmute on default device:</text>
+  <rect x="420" y="400" width="160" height="35" fill="#0078d4" rx="4"/>
+  <text x="500" y="422" font-family="Segoe UI, sans-serif" font-size="14" fill="#ffffff" text-anchor="middle">Test Mute (2s)</text>
+</svg>
