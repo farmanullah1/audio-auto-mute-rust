@@ -26,21 +26,18 @@ jobs:
 
       - name: Run cargo check
         run: cargo check
-        working-directory: ./Audio Guardian Rust
 
       - name: Run cargo test
         run: cargo test
-        working-directory: ./Audio Guardian Rust
 
       - name: Build release
         run: cargo build --release
-        working-directory: ./Audio Guardian Rust
 
       - name: Upload release artifact
         uses: actions/upload-artifact@v4
         with:
           name: audio-auto-mute-rust
-          path: ./Audio Guardian Rust/target/release/audio-auto-mute-rust.exe
+          path: target/release/audio-auto-mute-rust.exe
 
   release:
     needs: build
@@ -63,12 +60,11 @@ jobs:
 
       - name: Build release
         run: cargo build --release
-        working-directory: ./Audio Guardian Rust
 
       - name: Create release
         uses: softprops/action-gh-release@v2
         with:
-          files: ./Audio Guardian Rust/target/release/audio-auto-mute-rust.exe
+          files: target/release/audio-auto-mute-rust.exe
           generate_release_notes: true
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
