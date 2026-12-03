@@ -13,6 +13,32 @@ impl StatusView {
 
             let mon = app.monitor.lock().unwrap();
 
+            // Armed/Standby banner
+            let armed = mon.was_earphone_active_or_default;
+            let banner_color = if armed {
+                egui::Color32::from_rgb(76, 175, 80) // green
+            } else {
+                egui::Color32::from_rgb(244, 67, 54) // red
+            };
+            let banner_text = if armed {
+                "PROTECTION ARMED - Audio will mute on earphone disconnect"
+            } else {
+                "PROTECTION STANDBY - Waiting for earphones to connect"
+            };
+            egui::Frame::default()
+                .fill(banner_color.linear_multiply(0.15))
+                .corner_radius(4.0)
+                .inner_margin(8.0)
+                .show(ui, |ui| {
+                    ui.label(
+                        egui::RichText::new(banner_text)
+                            .strong()
+                            .color(banner_color),
+                    );
+                });
+
+            ui.separator();
+
             // Connection status card
             egui::Frame::group(ui.style()).show(ui, |ui| {
                 ui.heading("Earphones");
@@ -38,18 +64,108 @@ impl StatusView {
                 ));
 
                 ui.separator();
-                ui.label(format!("Left Earbud:      {}", mon.battery_info.format_percentage(mon.battery_info.left)));
-                ui.label(format!("Right Earbud:     {}", mon.battery_info.format_percentage(mon.battery_info.right)));
-                ui.label(format!("Charging Case:    {}", mon.battery_info.format_percentage(mon.battery_info.case)));
-                if mon.battery_info.overall.is_some()
-                    || (mon.battery_info.left.is_none()
-                        && mon.battery_info.right.is_none()
-                        && mon.battery_info.case.is_none())
+
+                // Battery progress bars
+                ui.heading("Battery Levels");
+                if let Some(left) = mon.battery_info.left {
+                    ui.horizontal(|ui| {
+                        ui.label("Left:");
+                        ui.add(egui::ProgressBar::new(left as f32 / 100.0)
+                            .text(format!("{}%", left))
+                            .desired_width(200.0));
+                    });
+                }
+                if let Some(right) = mon.battery_info.right {
+                    ui.horizontal(|ui| {
+                        ui.label("Right:");
+                        ui.add(egui::ProgressBar::new(right as f32 / 100.0)
+                            .text(format!("{}%", right))
+                            .desired_width(200.0));
+                    });
+                }
+                if let Some(case) = mon.battery_info.case {
+                    ui.horizontal(|ui| {
+                        ui.label("Case:");
+                        ui.add(egui::ProgressBar::new(case as f32 / 100.0)
+                            .text(format!("{}%", case))
+                            .desired_width(200.0));
+                    });
+                }
+                if mon.battery_info.left.is_none()
+                    && mon.battery_info.right.is_none()
+                    && mon.battery_info.case.is_none()
                 {
-                    ui.label(format!(
-                        "Overall Battery:  {}",
-                        mon.battery_info.format_percentage(mon.battery_info.overall)
-                    ));
+                    if let Some(overall) = mon.battery_info.overall {
+                        ui.horizontal(|ui| {
+                            ui.label("Overall:");
+                            ui.add(egui::ProgressBar::new(overall as f32 / 100.0)
+                                .text(format!("{}%", overall))
+                                .desired_width(200.0));
+                        });
+                    }
+                }
+                if mon.battery_info.left.is_none()
+                    && mon.battery_info.right.is_none()
+                    && mon.battery_info.case.is_none()
+                    && mon.battery_info.overall.is_none()
+                {
+                    ui.label("Battery data not available");
+                }
+
+                // Charging status
+                ui.separator();
+                ui.heading("Charging");
+                if mon.battery_info.charging_left.is_some()
+                    || mon.battery_info.charging_right.is_some()
+                    || mon.battery_info.charging_case.is_some()
+                    || mon.battery_info.charging_overall.is_some()
+                {
+                    if let Some(c) = mon.battery_info.charging_left {
+                        ui.label(format!("Left: {}", if c { "Yes" } else { "No" }));
+                    }
+                    if let Some(c) = mon.battery_info.charging_right {
+                        ui.label(format!("Right: {}", if c { "Yes" } else { "No" }));
+                    }
+                    if let Some(c) = mon.battery_info.charging_case {
+                        ui.label(format!("Case: {}", if c { "Yes" } else { "No" }));
+                    }
+                    if mon.battery_info.charging_overall.is_some()
+                        && mon.battery_info.charging_left.is_none()
+                        && mon.battery_info.charging_right.is_none()
+                        && mon.battery_info.charging_case.is_none()
+                    {
+                        if let Some(c) = mon.battery_info.charging_overall {
+                            ui.label(format!("Overall: {}", if c { "Yes" } else { "No" }));
+                        }
+                    }
+                } else {
+                    ui.label("Charging data not available");
+                }
+            });
+
+            // Battery history graph
+            egui::Frame::group(ui.style()).show(ui, |ui| {
+                ui.heading("Battery History (last 100 samples)");
+                if mon.battery_history.is_empty() {
+                    ui.label("No battery history yet. Connect earphones and wait for samples.");
+                } else {
+                    use egui_plot::{Plot, PlotPoints, Line};
+                    let points: PlotPoints = mon
+                        .battery_history
+                        .iter()
+                        .map(|(x, y)| [*x as f64, *y as f64])
+                        .collect();
+                    Plot::new("battery_history")
+                        .view_aspect(2.0)
+                        .include_y(0.0)
+                        .include_y(100.0)
+                        .show_x(true)
+                        .show_y(true)
+                        .x_axis_label("Time (sec)")
+                        .y_axis_label("Battery (%)")
+                        .show(ui, |plot_ui| {
+                            plot_ui.line(Line::new(points).name("Battery %"));
+                        });
                 }
             });
 
@@ -123,9 +239,17 @@ impl StatusView {
 
             ui.separator();
 
-            // Raw status display
-            ui.collapsing("Raw Status Output", |ui| {
-                ui.code(&mon.format_status_display());
+            // Test audio button
+            egui::Frame::group(ui.style()).show(ui, |ui| {
+                ui.heading("Test Audio Control");
+                ui.label("Test mute/unmute on the default playback device:");
+                if ui.button("Test Mute (2s)").clicked() {
+                    // Test mute in a separate thread to avoid blocking UI
+                    let _ = std::thread::spawn(move || {
+                        use crate::audio::mute::run_test_mute;
+                        run_test_mute();
+                    });
+                }
             });
 
             ui.with_layout(egui::Layout::bottom_up(egui::Align::Center), |ui| {

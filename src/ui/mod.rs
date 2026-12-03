@@ -6,4 +6,4 @@ mod tray;
 pub use app::{AudioGuardianApp, View};
 pub use settings::SettingsView;
 pub use status::StatusView;
-pub use tray::TrayManager;
+pub use tray::spawn_tray;

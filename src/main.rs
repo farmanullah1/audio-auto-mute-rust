@@ -1,8 +1,9 @@
-use audio_auto_mute_rust::audio::AudioAutoMuteMonitor;
+use audio_auto_mute_rust::audio::{AudioAutoMuteMonitor, check_hotkey, start_hotkey_polling};
 use audio_auto_mute_rust::cli::Cli;
 use audio_auto_mute_rust::config::Config;
 use audio_auto_mute_rust::logger::setup_logger;
 use audio_auto_mute_rust::ui::AudioGuardianApp;
+use audio_auto_mute_rust::updater::check_and_notify;
 use clap::Parser;
 use eframe::egui;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -31,6 +32,9 @@ fn main() {
 
     // Setup logging
     setup_logger(&config.log_level, config.log_file.as_deref());
+
+    // Check for updates (non-blocking)
+    let _ = check_and_notify(env!("CARGO_PKG_VERSION"));
 
     if cli.gui {
         run_gui(config, cli);
@@ -65,8 +69,13 @@ fn run_gui(config: Config, cli: Cli) {
     };
 
     let config = Arc::new(Mutex::new(config));
+    let config_arc = Arc::clone(&config);
     let monitor = Arc::new(Mutex::new(
-        match AudioAutoMuteMonitor::new_from_enumerator(&config.lock().unwrap(), enumerator) {
+        match AudioAutoMuteMonitor::new_from_enumerator(
+            &config.lock().unwrap(),
+            enumerator,
+            config_arc,
+        ) {
             Ok(m) => m,
             Err(e) => {
                 tracing::error!("Failed to create monitor: {}", e);
@@ -76,6 +85,9 @@ fn run_gui(config: Config, cli: Cli) {
     ));
 
     monitor.lock().unwrap().initialize_state();
+
+    // Start global hotkey polling (Ctrl+Alt+M)
+    let _hotkey_handle = start_hotkey_polling();
 
     let native_options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
@@ -142,6 +154,7 @@ fn run_headless(config: Config, _cli: Cli) {
     let mut monitor = match AudioAutoMuteMonitor::new_from_enumerator(
         &config.lock().unwrap(),
         enumerator,
+        Arc::new(Mutex::new(config.lock().unwrap().clone())),
     ) {
         Ok(m) => m,
         Err(e) => {
@@ -168,6 +181,12 @@ fn run_headless(config: Config, _cli: Cli) {
     loop {
         if SHUTDOWN.load(Ordering::SeqCst) {
             break;
+        }
+
+        if check_hotkey() {
+            if let Err(e) = monitor.handle_hotkey() {
+                eprintln!("Hotkey toggle error: {}", e);
+            }
         }
 
         if let Err(e) = monitor.heartbeat_check() {

@@ -1,32 +1,48 @@
 use crate::config::Config;
-use windows::core::{Interface, PWSTR, Result};
-use windows::Win32::Media::Audio::{eConsole, eRender, IMMDeviceEnumerator, MMDeviceEnumerator};
+use windows::core::{PWSTR, Result};
+use windows::Win32::Media::Audio::{eConsole, eRender, Endpoints::IAudioEndpointVolume, IMMDeviceEnumerator, MMDeviceEnumerator};
 use windows::Win32::System::Com::{CLSCTX_ALL, CoCreateInstance, CoTaskMemFree};
+use std::ptr;
+
 
 const DEVICE_STATE_ACTIVE: u32 = 1;
 const DEVICE_STATE_UNPLUGGED: u32 = 8;
 
-// Stub volume handle - actual COM interface would be IAudioEndpointVolume
+// Real volume handle wrapping IAudioEndpointVolume COM interface
 #[derive(Clone, Debug)]
 pub struct AudioVolumeHandle {
     pub device_id: String,
+    pub volume: Option<IAudioEndpointVolume>,
 }
 
+#[allow(non_snake_case)]
 impl AudioVolumeHandle {
     pub fn GetMute(&self) -> Result<bool> {
-        Ok(false) // stub: assume not muted
+        match &self.volume {
+            Some(v) => unsafe { v.GetMute().map(|b| b.as_bool()) },
+            None => Ok(false),
+        }
     }
 
-    pub fn SetMute(&self, _mute: bool) -> Result<()> {
-        Ok(()) // stub: no-op
+    pub fn SetMute(&self, mute: bool) -> Result<()> {
+        match &self.volume {
+            Some(v) => unsafe { v.SetMute(mute, ptr::null()) },
+            None => Ok(()),
+        }
     }
 
     pub fn GetMasterVolumeLevelScalar(&self) -> Result<f32> {
-        Ok(0.5) // stub: 50% volume
+        match &self.volume {
+            Some(v) => unsafe { v.GetMasterVolumeLevelScalar() },
+            None => Ok(0.5),
+        }
     }
 
-    pub fn SetMasterVolumeLevelScalar(&self, _vol: f32) -> Result<()> {
-        Ok(()) // stub: no-op
+    pub fn SetMasterVolumeLevelScalar(&self, vol: f32) -> Result<()> {
+        match &self.volume {
+            Some(v) => unsafe { v.SetMasterVolumeLevelScalar(vol, ptr::null()) },
+            None => Ok(()),
+        }
     }
 }
 
@@ -57,6 +73,27 @@ fn wide_to_pwstr(s: &str) -> PWSTR {
 
 pub fn get_device_enumerator() -> Result<IMMDeviceEnumerator> {
     unsafe { CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL) }
+}
+
+pub fn get_endpoint_volume(
+    enumerator: &IMMDeviceEnumerator,
+    device_id: &str,
+) -> Option<AudioVolumeHandle> {
+    let pwstr = wide_to_pwstr(device_id);
+    let device = match unsafe { enumerator.GetDevice(pwstr) } {
+        Ok(d) => d,
+        Err(_) => return None,
+    };
+
+    let volume = match unsafe { device.Activate::<IAudioEndpointVolume>(CLSCTX_ALL, None) } {
+        Ok(v) => Some(v),
+        Err(_) => None,
+    };
+
+    Some(AudioVolumeHandle {
+        device_id: device_id.to_string(),
+        volume,
+    })
 }
 
 pub fn get_friendly_name(_enumerator: &IMMDeviceEnumerator, device_id: &str) -> String {
@@ -257,13 +294,4 @@ pub fn print_devices_summary(enumerator: &IMMDeviceEnumerator) {
 
     println!("{}", "=".repeat(50));
     println!();
-}
-
-pub fn get_endpoint_volume(
-    _enumerator: &IMMDeviceEnumerator,
-    device_id: &str,
-) -> Option<AudioVolumeHandle> {
-    Some(AudioVolumeHandle {
-        device_id: device_id.to_string(),
-    })
 }

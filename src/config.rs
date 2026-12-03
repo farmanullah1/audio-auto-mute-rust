@@ -1,5 +1,14 @@
 use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
 use std::path::PathBuf;
+use windows::Win32::System::Registry::{
+    HKEY_CURRENT_USER, KEY_ALL_ACCESS, RegCreateKeyExW, RegDeleteValueW, RegSetValueExW,
+    REG_SZ,
+};
+use windows::core::PCWSTR;
+
+const STARTUP_REG_KEY: &str = "Software\\Microsoft\\Windows\\CurrentVersion\\Run";
+const STARTUP_REG_VALUE: &str = "Audio Guardian Rust";
 
 const EARPHONE_KEYWORDS: &[&str] = &[
     "headphone",
@@ -34,6 +43,37 @@ pub struct Config {
     pub log_level: String,
     pub log_file: Option<String>,
     pub poll_interval_secs: f64,
+    pub theme: String,
+    pub start_on_boot: bool,
+    pub quiet_hours_enabled: bool,
+    pub quiet_hours_start: String,
+    pub quiet_hours_end: String,
+    pub profiles: HashMap<String, DeviceProfile>,
+    pub app_specific_mute_enabled: bool,
+    pub app_mute_processes: Vec<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct DeviceProfile {
+    pub name: String,
+    pub low_battery_threshold: u32,
+    pub safe_volume_cap: Option<u32>,
+    pub mute_new_default_only: bool,
+    pub pause_media_on_disconnect: bool,
+    pub notify_on_disconnect: bool,
+}
+
+impl Default for DeviceProfile {
+    fn default() -> Self {
+        Self {
+            name: "Default".to_string(),
+            low_battery_threshold: 20,
+            safe_volume_cap: None,
+            mute_new_default_only: true,
+            pause_media_on_disconnect: false,
+            notify_on_disconnect: true,
+        }
+    }
 }
 
 impl Default for Config {
@@ -56,6 +96,14 @@ impl Default for Config {
             log_level: "INFO".to_string(),
             log_file: None,
             poll_interval_secs: 1.0,
+            theme: "system".to_string(),
+            start_on_boot: false,
+            quiet_hours_enabled: false,
+            quiet_hours_start: "22:00".to_string(),
+            quiet_hours_end: "07:00".to_string(),
+            profiles: HashMap::new(),
+            app_specific_mute_enabled: false,
+            app_mute_processes: Vec::new(),
         }
     }
 }
@@ -73,13 +121,69 @@ impl Config {
 
     pub fn load() -> Self {
         let path = Self::config_path();
-        if let Ok(data) = std::fs::read_to_string(&path) {
+        let mut cfg = if let Ok(data) = std::fs::read_to_string(&path) {
             match serde_json::from_str(&data) {
-                Ok(cfg) => return cfg,
-                Err(e) => tracing::warn!("Failed to parse config: {}", e),
+                Ok(c) => c,
+                Err(e) => {
+                    tracing::warn!("Failed to parse config: {}", e);
+                    Self::default()
+                }
+            }
+        } else {
+            Self::default()
+        };
+        cfg.validate();
+        cfg
+    }
+
+    fn validate(&mut self) {
+        let mut changed = false;
+
+        if self.low_battery_threshold > 100 {
+            tracing::warn!("low_battery_threshold {} > 100, clamping to 100", self.low_battery_threshold);
+            self.low_battery_threshold = 100;
+            changed = true;
+        }
+
+        if self.battery_check_interval_secs <= 0.0 {
+            tracing::warn!("battery_check_interval_secs {} <= 0, resetting to 30.0", self.battery_check_interval_secs);
+            self.battery_check_interval_secs = 30.0;
+            changed = true;
+        }
+
+        if self.poll_interval_secs <= 0.0 {
+            tracing::warn!("poll_interval_secs {} <= 0, resetting to 1.0", self.poll_interval_secs);
+            self.poll_interval_secs = 1.0;
+            changed = true;
+        }
+
+        if let Some(cap) = self.safe_volume_cap {
+            if cap > 100 {
+                tracing::warn!("safe_volume_cap {} > 100, clamping to 100", cap);
+                self.safe_volume_cap = Some(100);
+                changed = true;
             }
         }
-        Self::default()
+
+        // Validate quiet hours format (HH:MM)
+        if self.quiet_hours_enabled {
+            if !is_valid_time_format(&self.quiet_hours_start) {
+                tracing::warn!("quiet_hours_start '{}' invalid HH:MM, resetting to 22:00", self.quiet_hours_start);
+                self.quiet_hours_start = "22:00".to_string();
+                changed = true;
+            }
+            if !is_valid_time_format(&self.quiet_hours_end) {
+                tracing::warn!("quiet_hours_end '{}' invalid HH:MM, resetting to 07:00", self.quiet_hours_end);
+                self.quiet_hours_end = "07:00".to_string();
+                changed = true;
+            }
+        }
+
+        if changed {
+            if let Err(e) = self.save() {
+                tracing::warn!("Failed to save validated config: {}", e);
+            }
+        }
     }
 
     pub fn save(&self) -> std::io::Result<()> {
@@ -95,6 +199,123 @@ impl Config {
 
     pub fn earphone_keywords() -> &'static [&'static str] {
         EARPHONE_KEYWORDS
+    }
+
+    pub fn enable_start_on_boot() -> std::io::Result<()> {
+        let exe_path = std::env::current_exe()?;
+        let exe_path_str = exe_path.to_string_lossy().replace('\\', "\\\\");
+
+        let key_wide: Vec<u16> = STARTUP_REG_KEY.encode_utf16().chain(Some(0)).collect();
+        let value_wide: Vec<u16> = STARTUP_REG_VALUE.encode_utf16().chain(Some(0)).collect();
+
+        let subkey = PCWSTR::from_raw(key_wide.as_ptr());
+        let value_name = PCWSTR::from_raw(value_wide.as_ptr());
+
+        let mut hkey = windows::Win32::System::Registry::HKEY::default();
+        let mut disposition: windows::Win32::System::Registry::REG_CREATE_KEY_DISPOSITION =
+            windows::Win32::System::Registry::REG_CREATE_KEY_DISPOSITION(0);
+        let result = unsafe {
+            RegCreateKeyExW(
+                HKEY_CURRENT_USER,
+                subkey,
+                Some(0),
+                PCWSTR::null(),
+                windows::Win32::System::Registry::REG_OPEN_CREATE_OPTIONS(0),
+                KEY_ALL_ACCESS,
+                None,
+                &mut hkey,
+                Some(&mut disposition),
+            )
+        };
+
+        if result.is_err() {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::Other,
+                "Failed to open startup registry key",
+            ));
+        }
+
+        let data: Vec<u16> = exe_path_str.encode_utf16().chain(Some(0)).collect();
+        let data_bytes = unsafe {
+            std::slice::from_raw_parts(data.as_ptr() as *const u8, data.len() * 2)
+        };
+        let result = unsafe {
+            RegSetValueExW(
+                hkey,
+                value_name,
+                Some(0),
+                REG_SZ,
+                Some(data_bytes),
+            )
+        };
+
+        unsafe { let _ = windows::Win32::System::Registry::RegCloseKey(hkey); }
+
+        if result.is_err() {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::Other,
+                "Failed to set startup registry value",
+            ));
+        }
+
+        Ok(())
+    }
+
+    pub fn disable_start_on_boot() -> std::io::Result<()> {
+        let key_wide: Vec<u16> = STARTUP_REG_KEY.encode_utf16().chain(Some(0)).collect();
+        let value_wide: Vec<u16> = STARTUP_REG_VALUE.encode_utf16().chain(Some(0)).collect();
+
+        let subkey = PCWSTR::from_raw(key_wide.as_ptr());
+        let value_name = PCWSTR::from_raw(value_wide.as_ptr());
+
+        let mut hkey = windows::Win32::System::Registry::HKEY::default();
+        let mut disposition: windows::Win32::System::Registry::REG_CREATE_KEY_DISPOSITION =
+            windows::Win32::System::Registry::REG_CREATE_KEY_DISPOSITION(0);
+        let result = unsafe {
+            RegCreateKeyExW(
+                HKEY_CURRENT_USER,
+                subkey,
+                Some(0),
+                PCWSTR::null(),
+                windows::Win32::System::Registry::REG_OPEN_CREATE_OPTIONS(0),
+                KEY_ALL_ACCESS,
+                None,
+                &mut hkey,
+                Some(&mut disposition),
+            )
+        };
+
+        if result.is_err() {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::Other,
+                "Failed to open startup registry key",
+            ));
+        }
+
+        let result = unsafe {
+            RegDeleteValueW(
+                hkey,
+                value_name,
+            )
+        };
+
+        unsafe { let _ = windows::Win32::System::Registry::RegCloseKey(hkey); }
+
+        if result.is_err() {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::Other,
+                "Failed to delete startup registry value",
+            ));
+        }
+
+        Ok(())
+    }
+
+    pub fn get_profile_for_device(&self, device_id: &str) -> DeviceProfile {
+        self.profiles
+            .get(device_id)
+            .cloned()
+            .unwrap_or_default()
     }
 }
 
@@ -116,5 +337,82 @@ impl SavedDeviceState {
             script_muted: !previous_mute,
             volume_reduced: false,
         }
+    }
+}
+
+fn is_valid_time_format(s: &str) -> bool {
+    let parts: Vec<&str> = s.split(':').collect();
+    if parts.len() != 2 {
+        return false;
+    }
+    let ok = parts[0].parse::<u32>().is_ok() && parts[1].parse::<u32>().is_ok();
+    if !ok {
+        return false;
+    }
+    let h: u32 = parts[0].parse().unwrap();
+    let m: u32 = parts[1].parse().unwrap();
+    h < 24 && m < 60
+}
+
+pub fn is_quiet_hours(start: &str, end: &str) -> bool {
+    let now = chrono::Local::now().format("%H:%M").to_string();
+    let start_s = start.to_string();
+    let end_s = end.to_string();
+    if start_s <= end_s {
+        // Normal range: start <= now <= end
+        now >= start_s && now <= end_s
+    } else {
+        // Overnight range: now >= start OR now <= end
+        now >= start_s || now <= end_s
+    }
+}
+
+    #[cfg(test)]
+    mod tests {
+    use super::*;
+
+    #[test]
+    fn test_valid_time_format() {
+        assert!(is_valid_time_format("00:00"));
+        assert!(is_valid_time_format("23:59"));
+        assert!(is_valid_time_format("12:30"));
+        assert!(is_valid_time_format("09:05"));
+    }
+
+    #[test]
+    fn test_invalid_time_format() {
+        assert!(!is_valid_time_format("25:00"));
+        assert!(!is_valid_time_format("24:00"));
+        assert!(!is_valid_time_format("12:60"));
+        assert!(!is_valid_time_format("12:99"));
+        assert!(!is_valid_time_format("abc"));
+        assert!(!is_valid_time_format("12:30:45"));
+        assert!(!is_valid_time_format("12"));
+        assert!(!is_valid_time_format(""));
+    }
+
+    #[test]
+    fn test_quiet_hours_normal_range() {
+        // start <= end: normal day range
+        // We can't test exact times without mocking time, but we can verify
+        // the function doesn't panic and returns a bool
+        let _result = is_quiet_hours("09:00", "17:00");
+        let _result2 = is_quiet_hours("22:00", "07:00");
+        // Just verify it compiles and returns a bool
+        let _ = (_result, _result2);
+    }
+
+    #[test]
+    fn test_config_validation_ranges() {
+        let mut cfg = Config::default();
+        cfg.low_battery_threshold = 150;
+        cfg.battery_check_interval_secs = -5.0;
+        cfg.poll_interval_secs = 0.0;
+        cfg.safe_volume_cap = Some(200);
+        cfg.validate();
+        assert_eq!(cfg.low_battery_threshold, 100);
+        assert_eq!(cfg.battery_check_interval_secs, 30.0);
+        assert_eq!(cfg.poll_interval_secs, 1.0);
+        assert_eq!(cfg.safe_volume_cap, Some(100));
     }
 }

@@ -1,11 +1,14 @@
 pub mod callbacks;
 pub mod devices;
+pub mod hotkey;
 pub mod mute;
+pub mod session_mute;
 
 pub use callbacks::AudioAutoMuteMonitor;
 pub use callbacks::register_callbacks;
 pub use callbacks::unregister_callbacks;
 pub use callbacks::broad_mute;
+pub use hotkey::{start_hotkey_polling, check_hotkey};
 pub use devices::get_default_render_device;
 pub use devices::get_friendly_name;
 pub use devices::get_device_state;
@@ -19,4 +22,5 @@ pub use devices::AudioVolumeHandle;
 pub use mute::mute_endpoint;
 pub use mute::restore_endpoint;
 pub use mute::run_test_mute;
+pub use session_mute::{are_processes_muted, current_process_name, mute_processes};
 pub use crate::config::SavedDeviceState;
