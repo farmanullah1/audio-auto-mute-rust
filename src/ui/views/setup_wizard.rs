@@ -67,20 +67,40 @@ impl SetupWizard {
             ui.label("Review your settings below:");
 
             let config = app.config.lock().unwrap();
-            ui.label(format!("Earphone Device ID: {}", config.earphone_device_id.clone().unwrap_or_default()));
-            ui.label(format!("Earphone Device Name: {}", config.earphone_device_name.clone().unwrap_or_default()));
-            ui.label(format!("Low Battery Threshold: {}%", config.low_battery_threshold));
-            ui.label(format!("Battery Check Interval: {} secs", config.battery_check_interval_secs));
-            ui.label(format!("Desktop Notifications: {}", config.notify_on_disconnect));
-            ui.label(format!("Auto-Mute New Default: {}", config.mute_new_default_only));
+            ui.label(format!(
+                "Earphone Device ID: {}",
+                config.earphone_device_id.clone().unwrap_or_default()
+            ));
+            ui.label(format!(
+                "Earphone Device Name: {}",
+                config.earphone_device_name.clone().unwrap_or_default()
+            ));
+            ui.label(format!(
+                "Low Battery Threshold: {}%",
+                config.low_battery_threshold
+            ));
+            ui.label(format!(
+                "Battery Check Interval: {} secs",
+                config.battery_check_interval_secs
+            ));
+            ui.label(format!(
+                "Desktop Notifications: {}",
+                config.notify_on_disconnect
+            ));
+            ui.label(format!(
+                "Auto-Mute New Default: {}",
+                config.mute_new_default_only
+            ));
             drop(config);
 
             ui.separator();
 
             // Step 3: Finish
             ui.heading("Step 3: Finish");
-            ui.label("You're all set! Audio Guardian will now monitor your earphones \
-                and automatically mute audio when they disconnect.");
+            ui.label(
+                "You're all set! Audio Guardian will now monitor your earphones \
+                and automatically mute audio when they disconnect.",
+            );
 
             if ui.button("Finish Setup").clicked() {
                 // Mark setup as complete - we'll track this in config

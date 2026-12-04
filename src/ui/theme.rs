@@ -65,9 +65,5 @@ pub fn section_heading(ui: &mut egui::Ui, text: &str) {
 
 /// Create a hint text label (muted, small)
 pub fn hint_text(ui: &mut egui::Ui, text: &str) {
-    ui.label(
-        egui::RichText::from(text)
-            .small()
-            .color(MUTED_COLOR),
-    );
+    ui.label(egui::RichText::from(text).small().color(MUTED_COLOR));
 }

@@ -6,14 +6,13 @@ mod views;
 
 pub use app::{AudioGuardianApp, View};
 pub use sidebar::Sidebar;
-pub use tray::TrayManager;
 pub use theme::{
-    apply_theme, card_frame, hint_text, section_heading,
-    BORDER_COLOR, CARD_BG, DANGER_COLOR, MUTED_COLOR, PRIMARY_COLOR, RADIUS_LG, RADIUS_MD, RADIUS_SM,
-    SIDEBAR_ACTIVE, SIDEBAR_BG, SPACE_L, SPACE_M, SPACE_S, SPACE_XL, SPACE_XS, SPACE_XXL,
-    SUCCESS_COLOR, WARNING_COLOR,
+    BORDER_COLOR, CARD_BG, DANGER_COLOR, MUTED_COLOR, PRIMARY_COLOR, RADIUS_LG, RADIUS_MD,
+    RADIUS_SM, SIDEBAR_ACTIVE, SIDEBAR_BG, SPACE_L, SPACE_M, SPACE_S, SPACE_XL, SPACE_XS,
+    SPACE_XXL, SUCCESS_COLOR, WARNING_COLOR, apply_theme, card_frame, hint_text, section_heading,
 };
+pub use tray::TrayManager;
 pub use views::{
-    AppAudioView, AutomationView, DashboardView, DevicesView, HelpAboutView,
-    HistoryView, SettingsView, SetupWizard,
+    AppAudioView, AutomationView, DashboardView, DevicesView, HelpAboutView, HistoryView,
+    SettingsView, SetupWizard,
 };

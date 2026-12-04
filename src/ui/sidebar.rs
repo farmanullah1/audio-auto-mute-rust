@@ -4,9 +4,7 @@
 //! Dashboard, Devices, Automation, App Audio, History, Settings, Help & About.
 
 use crate::ui::app::View;
-use crate::ui::theme::{
-    PRIMARY_COLOR, RADIUS_SM, SPACE_M, SPACE_S, SPACE_XL,
-};
+use crate::ui::theme::{PRIMARY_COLOR, RADIUS_SM, SPACE_M, SPACE_S, SPACE_XL};
 
 pub struct Sidebar;
 
@@ -16,14 +14,17 @@ impl Sidebar {
         ui.vertical(|ui| {
             // App header at top of sidebar
             ui.add_space(SPACE_S);
-            ui.with_layout(egui::Layout::centered_and_justified(egui::Direction::LeftToRight), |ui| {
-                ui.heading(egui::RichText::new("Audio Guardian").size(18.0).strong());
-                ui.label(
-                    egui::RichText::new("v".to_owned() + env!("CARGO_PKG_VERSION"))
-                        .small()
-                        .color(crate::ui::theme::MUTED_COLOR),
-                );
-            });
+            ui.with_layout(
+                egui::Layout::centered_and_justified(egui::Direction::LeftToRight),
+                |ui| {
+                    ui.heading(egui::RichText::new("Audio Guardian").size(18.0).strong());
+                    ui.label(
+                        egui::RichText::new("v".to_owned() + env!("CARGO_PKG_VERSION"))
+                            .small()
+                            .color(crate::ui::theme::MUTED_COLOR),
+                    );
+                },
+            );
             ui.add_space(SPACE_XL);
             ui.separator();
             ui.add_space(SPACE_S);
@@ -35,7 +36,13 @@ impl Sidebar {
             nav_item(ui, "App Audio", View::AppAudio, current_view, Some("🔊"));
             nav_item(ui, "History", View::History, current_view, Some("📈"));
             nav_item(ui, "Settings", View::Settings, current_view, Some("🛠️"));
-            nav_item(ui, "Help & About", View::HelpAbout, current_view, Some("❓"));
+            nav_item(
+                ui,
+                "Help & About",
+                View::HelpAbout,
+                current_view,
+                Some("❓"),
+            );
 
             ui.add_space(SPACE_XL);
             ui.separator();
@@ -43,7 +50,8 @@ impl Sidebar {
 
             // Bottom actions
             if ui.button("Quit").clicked() {
-                ui.ctx().send_viewport_cmd(eframe::egui::ViewportCommand::Close);
+                ui.ctx()
+                    .send_viewport_cmd(eframe::egui::ViewportCommand::Close);
             }
         });
     }
@@ -73,7 +81,10 @@ fn nav_item(
     // Highlight active item background
     if is_active {
         let rect = btn_response.rect;
-        ui.painter()
-            .rect_filled(rect.expand(2.0), RADIUS_SM, PRIMARY_COLOR.linear_multiply(0.15));
+        ui.painter().rect_filled(
+            rect.expand(2.0),
+            RADIUS_SM,
+            PRIMARY_COLOR.linear_multiply(0.15),
+        );
     }
 }

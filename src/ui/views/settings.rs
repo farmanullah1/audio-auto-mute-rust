@@ -32,10 +32,7 @@ impl SettingsView {
                 if let Err(e) = app.config.lock().unwrap().save() {
                     error!("Failed to save config: {}", e);
                 } else {
-                    ui.colored_label(
-                        egui::Color32::from_rgb(76, 175, 80),
-                        "Configuration saved!",
-                    );
+                    ui.colored_label(egui::Color32::from_rgb(76, 175, 80), "Configuration saved!");
                 }
             }
         };
@@ -88,25 +85,43 @@ fn settings_protection_audio(ui: &mut egui::Ui, app: &mut AudioGuardianApp) {
     drop(config);
 
     let mut mute_new = mute_new_default_only;
-    if ui.checkbox(&mut mute_new, "Mute New Default Only").changed() {
+    if ui
+        .checkbox(&mut mute_new, "Mute New Default Only")
+        .changed()
+    {
         app.config.lock().unwrap().mute_new_default_only = mute_new;
     }
-    hint_text(ui, "Mute only the new default output device when earphones disconnect.");
+    hint_text(
+        ui,
+        "Mute only the new default output device when earphones disconnect.",
+    );
 
     let mut mute_all = mute_all_non_earphone_outputs;
-    if ui.checkbox(&mut mute_all, "Mute All Non-Earphone Outputs").changed() {
+    if ui
+        .checkbox(&mut mute_all, "Mute All Non-Earphone Outputs")
+        .changed()
+    {
         app.config.lock().unwrap().mute_all_non_earphone_outputs = mute_all;
     }
-    hint_text(ui, "Mute all active playback endpoints (except earphones) on disconnect.");
+    hint_text(
+        ui,
+        "Mute all active playback endpoints (except earphones) on disconnect.",
+    );
 
     let mut restore = restore_on_earphone_reconnect;
-    if ui.checkbox(&mut restore, "Restore on Earphone Reconnect").changed() {
+    if ui
+        .checkbox(&mut restore, "Restore on Earphone Reconnect")
+        .changed()
+    {
         app.config.lock().unwrap().restore_on_earphone_reconnect = restore;
     }
     hint_text(ui, "Restore previous mute state when earphones reconnect.");
 
     let mut pause = pause_media_on_disconnect;
-    if ui.checkbox(&mut pause, "Pause Media on Disconnect").changed() {
+    if ui
+        .checkbox(&mut pause, "Pause Media on Disconnect")
+        .changed()
+    {
         app.config.lock().unwrap().pause_media_on_disconnect = pause;
     }
     hint_text(ui, "Send Play/Pause media key when earphones disconnect.");
@@ -118,11 +133,17 @@ fn settings_protection_audio(ui: &mut egui::Ui, app: &mut AudioGuardianApp) {
     hint_text(ui, "Show Windows toast notifications on disconnect.");
 
     let mut safe_vol = safe_volume_cap;
-    if ui.add(egui::DragValue::new(&mut safe_vol).range(0..=100)).changed() {
+    if ui
+        .add(egui::DragValue::new(&mut safe_vol).range(0..=100))
+        .changed()
+    {
         let mut cfg = app.config.lock().unwrap();
         cfg.safe_volume_cap = if safe_vol == 0 { None } else { Some(safe_vol) };
     }
-    hint_text(ui, "Cap speaker volume when muting to prevent loud bursts if accidentally unmuted.");
+    hint_text(
+        ui,
+        "Cap speaker volume when muting to prevent loud bursts if accidentally unmuted.",
+    );
 }
 
 fn settings_battery_alerts(ui: &mut egui::Ui, app: &mut AudioGuardianApp) {
@@ -140,7 +161,10 @@ fn settings_battery_alerts(ui: &mut egui::Ui, app: &mut AudioGuardianApp) {
     hint_text(ui, "Continuously monitor earphone battery levels.");
 
     let mut interval = batt_interval;
-    if ui.add(egui::DragValue::new(&mut interval).range(1.0..=3600.0)).changed() {
+    if ui
+        .add(egui::DragValue::new(&mut interval).range(1.0..=3600.0))
+        .changed()
+    {
         app.config.lock().unwrap().battery_check_interval_secs = interval;
     }
     hint_text(ui, "How often to check earphone battery levels.");
@@ -149,10 +173,16 @@ fn settings_battery_alerts(ui: &mut egui::Ui, app: &mut AudioGuardianApp) {
     if ui.checkbox(&mut warn, "Low Battery Warning").changed() {
         app.config.lock().unwrap().low_battery_warning_enabled = warn;
     }
-    hint_text(ui, "Show warnings when earphone battery drops below threshold.");
+    hint_text(
+        ui,
+        "Show warnings when earphone battery drops below threshold.",
+    );
 
     let mut threshold = threshold;
-    if ui.add(egui::DragValue::new(&mut threshold).range(0..=100)).changed() {
+    if ui
+        .add(egui::DragValue::new(&mut threshold).range(0..=100))
+        .changed()
+    {
         app.config.lock().unwrap().low_battery_threshold = threshold;
     }
     hint_text(ui, "Battery percentage at which to warn about low battery.");
@@ -179,7 +209,10 @@ fn settings_system(ui: &mut egui::Ui, app: &mut AudioGuardianApp) {
             app.config.lock().unwrap().start_on_boot = boot;
         }
     }
-    hint_text(ui, "Launch Audio Guardian automatically when Windows starts.");
+    hint_text(
+        ui,
+        "Launch Audio Guardian automatically when Windows starts.",
+    );
 
     ui.separator();
 
@@ -193,20 +226,23 @@ fn settings_system(ui: &mut egui::Ui, app: &mut AudioGuardianApp) {
     if ui.text_edit_singleline(&mut start).changed() {
         app.config.lock().unwrap().quiet_hours_start = start.clone();
     }
-    hint_text(ui, "Start time for quiet hours (24-hour format, e.g., 22:00).");
+    hint_text(
+        ui,
+        "Start time for quiet hours (24-hour format, e.g., 22:00).",
+    );
 
     let mut end = quiet_hours_end.clone();
     if ui.text_edit_singleline(&mut end).changed() {
         app.config.lock().unwrap().quiet_hours_end = end.clone();
     }
-    hint_text(ui, "End time for quiet hours (24-hour format, e.g., 07:00).");
+    hint_text(
+        ui,
+        "End time for quiet hours (24-hour format, e.g., 07:00).",
+    );
 }
 
 fn settings_updater(ui: &mut egui::Ui, _app: &mut AudioGuardianApp) {
-    ui.label(format!(
-        "Current version: {}",
-        env!("CARGO_PKG_VERSION")
-    ));
+    ui.label(format!("Current version: {}", env!("CARGO_PKG_VERSION")));
     if ui.button("Check for Updates").clicked() {
         let version = env!("CARGO_PKG_VERSION").to_string();
         let _ = std::thread::spawn(move || {

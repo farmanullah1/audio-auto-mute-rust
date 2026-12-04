@@ -26,9 +26,7 @@ impl DevicesView {
 
             // Device list summary
             ui.heading("Playback Endpoints");
-            ui.label(
-                "Use --list-devices on the command line to see all available endpoints.",
-            );
+            ui.label("Use --list-devices on the command line to see all available endpoints.");
             ui.separator();
 
             // Tracked earphone section
@@ -68,9 +66,7 @@ impl DevicesView {
             // Manual device ID entry
             egui::Frame::group(ui.style()).show(ui, |ui| {
                 ui.heading("Manual Device ID Entry");
-                ui.label(
-                    "Enter the device ID manually if auto-detection fails.",
-                );
+                ui.label("Enter the device ID manually if auto-detection fails.");
                 let config = app.config.lock().unwrap();
                 let current_id = config.earphone_device_id.clone().unwrap_or_default();
                 drop(config);

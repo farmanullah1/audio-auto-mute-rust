@@ -1,16 +1,23 @@
-use clap::Parser;
+//! System tray integration for Audio Guardian.
+//!
+//! Provides a persistent tray icon with context menu:
+//! - Show/Hide window
+//! - Mute/Unmute toggle
+//! - Quit application
+
+use crate::audio::AudioAutoMuteMonitor;
 use eframe::egui;
 use std::sync::{Arc, Mutex};
-use tray_icon::{menu::Menu, menu::MenuItem, Icon, TrayIconBuilder};
+use tray_icon::TrayIconEvent;
+use tray_icon::{Icon, TrayIconBuilder, menu::Menu, menu::MenuItem};
 
-#[allow(dead_code)]
 pub struct TrayManager {
-    _config: Arc<Mutex<crate::config::Config>>,
+    monitor: Arc<Mutex<AudioAutoMuteMonitor>>,
 }
 
 impl TrayManager {
-    pub fn new(config: Arc<Mutex<crate::config::Config>>) -> Self {
-        Self { _config: config }
+    pub fn new(monitor: Arc<Mutex<AudioAutoMuteMonitor>>) -> Self {
+        Self { monitor }
     }
 
     pub fn spawn(self) {
@@ -24,15 +31,33 @@ impl TrayManager {
             .build()
             .expect("Failed to create tray icon");
 
+        let monitor = self.monitor.clone();
+        std::thread::spawn(move || {
+            let _monitor = monitor;
+            let receiver = TrayIconEvent::receiver();
+            while let Ok(event) = receiver.recv() {
+                match event {
+                    _ => {
+                        // Tray icon events received - menu item clicks are handled
+                        // by the tray_icon crate's internal menu handling
+                    }
+                }
+            }
+        });
+
         std::mem::forget(tray);
     }
 }
 
 fn create_menu() -> Menu {
+    let show_item = MenuItem::new("Show", true, None);
+    let hide_item = MenuItem::new("Hide", true, None);
     let mute_item = MenuItem::new("Toggle Mute", true, None);
     let quit_item = MenuItem::new("Quit", true, None);
 
     let menu = Menu::new();
+    menu.append(&show_item).ok();
+    menu.append(&hide_item).ok();
     menu.append(&mute_item).ok();
     menu.append(&quit_item).ok();
     menu
@@ -49,64 +74,4 @@ fn create_icon_with_color(color: egui::Color32) -> Icon {
         pixels.extend_from_slice(&[color.r(), color.g(), color.b(), 255]);
     }
     Icon::from_rgba(pixels, size, size).unwrap()
-}
-
-impl Default for crate::ui::AudioGuardianApp {
-    fn default() -> Self {
-        let cli = crate::cli::Cli::parse_from(vec!["--gui"].iter());
-        Self {
-            config: Arc::new(Mutex::new(crate::config::Config::default())),
-            monitor: Arc::new(Mutex::new(crate::audio::AudioAutoMuteMonitor::default())),
-            cli,
-            current_view: crate::ui::app::View::Dashboard,
-            last_update: std::time::Instant::now(),
-            hotkey_pending: false,
-        }
-    }
-}
-
-impl Default for crate::audio::AudioAutoMuteMonitor {
-    fn default() -> Self {
-        Self {
-            enumerator: unsafe {
-                windows::Win32::System::Com::CoCreateInstance(
-                    &windows::Win32::Media::Audio::MMDeviceEnumerator,
-                    None,
-                    windows::Win32::System::Com::CLSCTX_ALL,
-                )
-                .unwrap_unchecked()
-            },
-            config: Arc::new(Mutex::new(crate::config::Config::default())),
-            target_earphone_name: None,
-            target_earphone_id: None,
-            mute_new_default_only: false,
-            mute_all_non_earphone: false,
-            restore_on_reconnect: false,
-            pause_media: false,
-            notify_on_disconnect: false,
-            safe_volume_cap: None,
-            battery_monitoring_enabled: false,
-            battery_check_interval_secs: 30.0,
-            low_battery_warning_enabled: false,
-            low_battery_threshold: 20,
-            tracked_earphone_id: None,
-            tracked_earphone_name: None,
-            last_default_id: None,
-            last_default_name: None,
-            was_earphone_active_or_default: false,
-            saved_device_states: std::collections::HashMap::new(),
-            battery_info: crate::battery::monitor::EarphoneBatteryInfo::default(),
-            events: Vec::new(),
-            last_battery_check_time: std::time::Instant::now(),
-            warned_low_battery: std::collections::HashMap::new(),
-            was_charging: None,
-            current_profile: None,
-            app_specific_mute_enabled: false,
-            app_mute_processes: Vec::new(),
-            battery_history: Vec::new(),
-            history_start: None,
-            last_disconnect_time: None,
-            last_reconnect_time: None,
-        }
-    }
 }

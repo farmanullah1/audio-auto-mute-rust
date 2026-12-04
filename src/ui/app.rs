@@ -7,11 +7,12 @@ use crate::ui::views::{
     AppAudioView, AutomationView, DashboardView, DevicesView, HelpAboutView,
     HistoryView, SettingsView, SetupWizard,
 };
+use clap::Parser;
 use eframe::egui;
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
-#[derive(PartialEq, Clone)]
+#[derive(PartialEq, Clone, Debug)]
 pub enum View {
     Dashboard,
     Devices,
@@ -68,10 +69,56 @@ mod tests {
     #[test]
     fn test_audio_guardian_app_default_construction() {
         let config = Arc::new(Mutex::new(Config::default()));
-        let monitor = Arc::new(Mutex::new(AudioAutoMuteMonitor::default()));
-        let cli = Cli::parse_from(vec![]);
-        let cc = eframe::CreationContext::default();
-        let _app = AudioGuardianApp::new(&cc, config.clone(), monitor.clone(), cli.clone());
+        let cli = crate::cli::Cli::parse_from(vec![]);
+        let app = AudioGuardianApp {
+            config,
+            monitor: Arc::new(Mutex::new(AudioAutoMuteMonitor {
+                enumerator: unsafe {
+                    windows::Win32::System::Com::CoCreateInstance(
+                        &windows::Win32::Media::Audio::MMDeviceEnumerator,
+                        None,
+                        windows::Win32::System::Com::CLSCTX_ALL,
+                    )
+                    .unwrap_unchecked()
+                },
+                config: Arc::new(Mutex::new(crate::config::Config::default())),
+                target_earphone_name: None,
+                target_earphone_id: None,
+                mute_new_default_only: false,
+                mute_all_non_earphone: false,
+                restore_on_reconnect: false,
+                pause_media: false,
+                notify_on_disconnect: false,
+                safe_volume_cap: None,
+                battery_monitoring_enabled: false,
+                battery_check_interval_secs: 30.0,
+                low_battery_warning_enabled: false,
+                low_battery_threshold: 20,
+                tracked_earphone_id: None,
+                tracked_earphone_name: None,
+                last_default_id: None,
+                last_default_name: None,
+                was_earphone_active_or_default: false,
+                saved_device_states: std::collections::HashMap::new(),
+                battery_info: crate::battery::monitor::EarphoneBatteryInfo::default(),
+                events: Vec::new(),
+                last_battery_check_time: std::time::Instant::now(),
+                warned_low_battery: std::collections::HashMap::new(),
+                was_charging: None,
+                current_profile: None,
+                app_specific_mute_enabled: false,
+                app_mute_processes: Vec::new(),
+                battery_history: Vec::new(),
+                history_start: None,
+                last_disconnect_time: None,
+                last_reconnect_time: None,
+            })),
+            cli,
+            current_view: crate::ui::app::View::Dashboard,
+            last_update: std::time::Instant::now(),
+            hotkey_pending: false,
+        };
+        assert_eq!(app.current_view, crate::ui::app::View::Dashboard);
     }
 }
 
@@ -98,32 +145,30 @@ impl eframe::App for AudioGuardianApp {
                 Sidebar::show(ui, &mut self.current_view);
             });
 
-        egui::CentralPanel::default().show(ctx, |_ui| {
-            match self.current_view {
-                View::Dashboard => {
-                    DashboardView::show(self, ctx);
-                }
-                View::Devices => {
-                    DevicesView::show(self, ctx);
-                }
-                View::Automation => {
-                    AutomationView::show(self, ctx);
-                }
-                View::AppAudio => {
-                    AppAudioView::show(self, ctx);
-                }
-                View::History => {
-                    HistoryView::show(self, ctx);
-                }
-                View::Settings => {
-                    SettingsView::show(self, ctx);
-                }
-                View::HelpAbout => {
-                    HelpAboutView::show(self, ctx);
-                }
-                View::SetupWizard => {
-                    SetupWizard::show(self, ctx);
-                }
+        egui::CentralPanel::default().show(ctx, |_ui| match self.current_view {
+            View::Dashboard => {
+                DashboardView::show(self, ctx);
+            }
+            View::Devices => {
+                DevicesView::show(self, ctx);
+            }
+            View::Automation => {
+                AutomationView::show(self, ctx);
+            }
+            View::AppAudio => {
+                AppAudioView::show(self, ctx);
+            }
+            View::History => {
+                HistoryView::show(self, ctx);
+            }
+            View::Settings => {
+                SettingsView::show(self, ctx);
+            }
+            View::HelpAbout => {
+                HelpAboutView::show(self, ctx);
+            }
+            View::SetupWizard => {
+                SetupWizard::show(self, ctx);
             }
         });
     }

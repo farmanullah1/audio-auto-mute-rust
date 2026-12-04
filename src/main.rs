@@ -18,9 +18,11 @@ use windows::Win32::System::Console::SetConsoleCtrlHandler;
 static SHUTDOWN: AtomicBool = AtomicBool::new(false);
 
 fn main() {
-    // Initialize COM in MTA mode before any COM calls
+    // Initialize COM in apartment-threaded mode before any COM calls.
+    // Apartment-threaded initialization is required for winit/egui and COM
+    // audio APIs on the same thread.
     unsafe {
-        let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
+        let _ = CoInitializeEx(None, windows::Win32::System::Com::COINIT_APARTMENTTHREADED);
     }
 
     // Parse CLI
@@ -104,8 +106,8 @@ fn run_gui(config: Config, cli: Cli) {
     let config_clone = Arc::clone(&config);
     let monitor_clone = Arc::clone(&monitor);
     let cli_clone = cli;
-            let mut tray_manager = TrayManager::new(monitor_clone);
-    _tray_manager.spawn();
+    let tray_manager = TrayManager::new(monitor_clone.clone());
+    tray_manager.spawn();
 
     let _ = eframe::run_native(
         "Audio Guardian Rust",

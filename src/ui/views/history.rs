@@ -11,9 +11,7 @@ impl HistoryView {
             ui.heading("Event History");
             ui.separator();
 
-            ui.label(
-                "View recent mute/unmute events and state changes.",
-            );
+            ui.label("View recent mute/unmute events and state changes.");
             ui.separator();
 
             // Read history from monitor (placeholder - no persistent history yet)
