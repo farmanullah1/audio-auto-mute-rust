@@ -2,7 +2,7 @@ use audio_auto_mute_rust::audio::{AudioAutoMuteMonitor, check_hotkey, start_hotk
 use audio_auto_mute_rust::cli::Cli;
 use audio_auto_mute_rust::config::Config;
 use audio_auto_mute_rust::logger::setup_logger;
-use audio_auto_mute_rust::ui::{AudioGuardianApp, spawn_tray};
+use audio_auto_mute_rust::ui::{AudioGuardianApp, tray::TrayManager};
 use audio_auto_mute_rust::updater::check_and_notify;
 use clap::Parser;
 use eframe::egui;
@@ -91,7 +91,8 @@ fn run_gui(config: Config, cli: Cli) {
     monitor.lock().unwrap().initialize_state();
 
     // Start system tray
-    spawn_tray();
+    let mut tray_manager = TrayManager::new(Arc::clone(&config));
+    tray_manager.spawn();
 
     // Start global hotkey polling (Ctrl+Alt+M)
     let _hotkey_handle = start_hotkey_polling();

@@ -13,11 +13,33 @@ use std::sync::{Arc, Mutex};
 use std::time::Instant;
 use windows::Win32::Media::Audio::{IMMDeviceEnumerator, eConsole, eRender};
 
+/// Audio event for history tracking
+#[derive(Debug, Clone)]
+pub struct AudioEvent {
+    pub timestamp: Instant,
+    pub event_type: AudioEventType,
+    pub device_id: Option<String>,
+    pub device_name: Option<String>,
+    pub reason: String,
+}
+
+#[derive(Debug, Clone)]
+pub enum AudioEventType {
+    Muted,
+    Unmuted,
+    Disconnected,
+    Reconnected,
+    ChargingStarted,
+    ChargingStopped,
+    LowBatteryWarning,
+}
+
 pub struct AudioAutoMuteMonitor {
     pub enumerator: IMMDeviceEnumerator,
     pub config: Arc<Mutex<Config>>,
     pub target_earphone_name: Option<String>,
     pub target_earphone_id: Option<String>,
+    pub events: Vec<AudioEvent>,
     pub mute_new_default_only: bool,
     pub mute_all_non_earphone: bool,
     pub restore_on_reconnect: bool,
@@ -90,6 +112,8 @@ impl AudioAutoMuteMonitor {
             was_earphone_active_or_default: false,
             saved_device_states: HashMap::new(),
             battery_info: EarphoneBatteryInfo::default(),
+            events: Vec::new(),
+            events: Vec::new(),
             last_battery_check_time: Instant::now(),
             warned_low_battery: HashMap::new(),
             was_charging: None,

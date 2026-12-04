@@ -3,6 +3,7 @@ use crate::cli::Cli;
 use crate::config::Config;
 use crate::ui::sidebar::Sidebar;
 use crate::ui::theme::apply_theme;
+use crate::ui::tray::TrayManager;
 use crate::ui::views::{
     AppAudioView, AutomationView, DashboardView, DevicesView, HelpAboutView,
     HistoryView, SettingsView, SetupWizard,

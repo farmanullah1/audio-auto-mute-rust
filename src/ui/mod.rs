@@ -12,7 +12,7 @@ pub use theme::{
     SIDEBAR_ACTIVE, SIDEBAR_BG, SPACE_L, SPACE_M, SPACE_S, SPACE_XL,
     SUCCESS_COLOR, WARNING_COLOR,
 };
-pub use tray::spawn_tray;
+pub use tray::TrayManager;
 pub use views::{
     AppAudioView, AutomationView, DashboardView, DevicesView, HelpAboutView,
     HistoryView, SettingsView, SetupWizard,
