@@ -2,7 +2,7 @@ use audio_auto_mute_rust::audio::{AudioAutoMuteMonitor, check_hotkey, start_hotk
 use audio_auto_mute_rust::cli::Cli;
 use audio_auto_mute_rust::config::Config;
 use audio_auto_mute_rust::logger::setup_logger;
-use audio_auto_mute_rust::ui::AudioGuardianApp;
+use audio_auto_mute_rust::ui::{AudioGuardianApp, spawn_tray};
 use audio_auto_mute_rust::updater::check_and_notify;
 use clap::Parser;
 use eframe::egui;
@@ -11,7 +11,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use windows::Win32::Media::Audio::IMMDeviceEnumerator;
 use windows::Win32::System::Com::{
-    CoCreateInstance, CoInitializeEx, CoUninitialize, CLSCTX_ALL, COINIT_MULTITHREADED,
+    CLSCTX_ALL, COINIT_MULTITHREADED, CoCreateInstance, CoInitializeEx, CoUninitialize,
 };
 use windows::Win32::System::Console::SetConsoleCtrlHandler;
 
@@ -42,14 +42,20 @@ fn main() {
         run_list_devices();
     } else if cli.test_mute {
         let result = audio_auto_mute_rust::audio::mute::run_test_mute();
-        unsafe { let _ = CoUninitialize(); }
+        unsafe {
+            CoUninitialize();
+        }
         std::process::exit(if result { 0 } else { 1 });
     } else if cli.battery {
         run_battery_query(&config);
-        unsafe { let _ = CoUninitialize(); }
+        unsafe {
+            CoUninitialize();
+        }
     } else {
         run_headless(config, cli);
-        unsafe { let _ = CoUninitialize(); }
+        unsafe {
+            CoUninitialize();
+        }
     }
 }
 
@@ -70,21 +76,22 @@ fn run_gui(config: Config, cli: Cli) {
 
     let config = Arc::new(Mutex::new(config));
     let config_arc = Arc::clone(&config);
-    let monitor = Arc::new(Mutex::new(
-        match AudioAutoMuteMonitor::new_from_enumerator(
-            &config.lock().unwrap(),
-            enumerator,
-            config_arc,
-        ) {
-            Ok(m) => m,
-            Err(e) => {
-                tracing::error!("Failed to create monitor: {}", e);
-                return;
-            }
-        },
-    ));
+    let monitor = Arc::new(Mutex::new(match AudioAutoMuteMonitor::new_from_enumerator(
+        &config.lock().unwrap(),
+        enumerator,
+        config_arc,
+    ) {
+        Ok(m) => m,
+        Err(e) => {
+            tracing::error!("Failed to create monitor: {}", e);
+            return;
+        }
+    }));
 
     monitor.lock().unwrap().initialize_state();
+
+    // Start system tray
+    spawn_tray();
 
     // Start global hotkey polling (Ctrl+Alt+M)
     let _hotkey_handle = start_hotkey_polling();
@@ -105,12 +112,7 @@ fn run_gui(config: Config, cli: Cli) {
         "Audio Guardian Rust",
         native_options,
         Box::new(move |cc| {
-            let mut app = AudioGuardianApp::new(
-                cc,
-                config_clone,
-                monitor_clone,
-                cli_clone,
-            );
+            let app = AudioGuardianApp::new(cc, config_clone, monitor_clone, cli_clone);
             Ok(Box::new(app))
         }),
     );
@@ -128,12 +130,16 @@ fn run_list_devices() {
 }
 
 fn run_battery_query(config: &Config) {
-    let target_names = config.earphone_device_name.as_ref().map(|n| vec![n.clone()]);
-    match audio_auto_mute_rust::battery::query::query_bluetooth_battery(
-        target_names.as_deref().map(|v| &v[..]),
-    ) {
+    let target_names = config
+        .earphone_device_name
+        .as_ref()
+        .map(|n| vec![n.clone()]);
+    match audio_auto_mute_rust::battery::query::query_bluetooth_battery(target_names.as_deref()) {
         Ok(info) => {
-            audio_auto_mute_rust::battery::monitor::print_battery_summary(&info, config.earphone_device_name.as_deref());
+            audio_auto_mute_rust::battery::monitor::print_battery_summary(
+                &info,
+                config.earphone_device_name.as_deref(),
+            );
         }
         Err(e) => {
             eprintln!("Failed to query battery: {}", e);
@@ -183,10 +189,10 @@ fn run_headless(config: Config, _cli: Cli) {
             break;
         }
 
-        if check_hotkey() {
-            if let Err(e) = monitor.handle_hotkey() {
-                eprintln!("Hotkey toggle error: {}", e);
-            }
+        if check_hotkey()
+            && let Err(e) = monitor.handle_hotkey()
+        {
+            eprintln!("Hotkey toggle error: {}", e);
         }
 
         if let Err(e) = monitor.heartbeat_check() {

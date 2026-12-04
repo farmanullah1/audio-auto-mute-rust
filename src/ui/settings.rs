@@ -1,6 +1,6 @@
+use crate::logger;
 use crate::ui::AudioGuardianApp;
 use crate::ui::View;
-use crate::logger;
 use eframe::egui;
 use tracing::error;
 

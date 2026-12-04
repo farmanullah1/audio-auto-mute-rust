@@ -1,9 +1,10 @@
 use crate::config::Config;
-use windows::core::{PWSTR, Result};
-use windows::Win32::Media::Audio::{eConsole, eRender, Endpoints::IAudioEndpointVolume, IMMDeviceEnumerator, MMDeviceEnumerator};
-use windows::Win32::System::Com::{CLSCTX_ALL, CoCreateInstance, CoTaskMemFree};
 use std::ptr;
-
+use windows::Win32::Media::Audio::{
+    Endpoints::IAudioEndpointVolume, IMMDeviceEnumerator, MMDeviceEnumerator, eConsole, eRender,
+};
+use windows::Win32::System::Com::{CLSCTX_ALL, CoCreateInstance, CoTaskMemFree};
+use windows::core::{PWSTR, Result};
 
 const DEVICE_STATE_ACTIVE: u32 = 1;
 const DEVICE_STATE_UNPLUGGED: u32 = 8;
@@ -56,12 +57,12 @@ pub fn pwstr_to_string(pwstr: PWSTR) -> Option<String> {
             len += 1;
         }
         if len == 0 {
-            let _ = CoTaskMemFree(Some(pwstr.0 as *mut _));
+            CoTaskMemFree(Some(pwstr.0 as *mut _));
             return Some(String::new());
         }
         let slice: &[u16] = std::slice::from_raw_parts(pwstr.0, len);
         let result = String::from_utf16(slice).ok();
-        let _ = CoTaskMemFree(Some(pwstr.0 as *mut _));
+        CoTaskMemFree(Some(pwstr.0 as *mut _));
         result
     }
 }
@@ -85,10 +86,7 @@ pub fn get_endpoint_volume(
         Err(_) => return None,
     };
 
-    let volume = match unsafe { device.Activate::<IAudioEndpointVolume>(CLSCTX_ALL, None) } {
-        Ok(v) => Some(v),
-        Err(_) => None,
-    };
+    let volume = unsafe { device.Activate::<IAudioEndpointVolume>(CLSCTX_ALL, None) }.ok();
 
     Some(AudioVolumeHandle {
         device_id: device_id.to_string(),
@@ -107,7 +105,7 @@ pub fn get_device_state(enumerator: &IMMDeviceEnumerator, device_id: &str) -> Op
     let pwstr = wide_to_pwstr(device_id);
     match unsafe { enumerator.GetDevice(pwstr) } {
         Ok(device) => match unsafe { device.GetState() } {
-            Ok(state) => Some(state.0 as u32),
+            Ok(state) => Some(state.0),
             Err(_) => None,
         },
         Err(_) => None,
@@ -121,14 +119,18 @@ pub fn is_device_active(enumerator: &IMMDeviceEnumerator, device_id: &str) -> bo
     }
 }
 
-pub fn get_default_render_device(enumerator: &IMMDeviceEnumerator) -> (Option<String>, Option<String>) {
+pub fn get_default_render_device(
+    enumerator: &IMMDeviceEnumerator,
+) -> (Option<String>, Option<String>) {
     match unsafe { enumerator.GetDefaultAudioEndpoint(eRender, eConsole) } {
         Ok(device) => {
             let id = match unsafe { device.GetId() } {
                 Ok(id) => pwstr_to_string(id),
                 Err(_) => None,
             };
-            let name = id.clone().or_else(|| Some("Default Playback Device".to_string()));
+            let name = id
+                .clone()
+                .or_else(|| Some("Default Playback Device".to_string()));
             (id, name)
         }
         Err(_) => (None, None),
@@ -141,7 +143,10 @@ pub fn discover_tracked_earphone(
     target_id: Option<&str>,
 ) -> (Option<String>, Option<String>) {
     let collection = match unsafe {
-        enumerator.EnumAudioEndpoints(eRender, windows::Win32::Media::Audio::DEVICE_STATE(0x0000000F))
+        enumerator.EnumAudioEndpoints(
+            eRender,
+            windows::Win32::Media::Audio::DEVICE_STATE(0x0000000F),
+        )
     } {
         Ok(c) => c,
         Err(_) => return (None, None),
@@ -161,7 +166,7 @@ pub fn discover_tracked_earphone(
                 };
                 let name = id.clone();
                 let state = match unsafe { imm.GetState() } {
-                    Ok(s) => s.0 as u32,
+                    Ok(s) => s.0,
                     Err(_) => continue,
                 };
                 candidates.push((id, name, state));
@@ -237,7 +242,10 @@ pub fn discover_tracked_earphone(
     for (dev_id, name, state) in &candidates {
         if *state == DEVICE_STATE_ACTIVE {
             let name_lower = name.to_lowercase();
-            if Config::earphone_keywords().iter().any(|kw| name_lower.contains(kw)) {
+            if Config::earphone_keywords()
+                .iter()
+                .any(|kw| name_lower.contains(kw))
+            {
                 return (Some(dev_id.clone()), Some(name.clone()));
             }
         }
@@ -245,7 +253,10 @@ pub fn discover_tracked_earphone(
 
     for (dev_id, name, _) in &candidates {
         let name_lower = name.to_lowercase();
-        if Config::earphone_keywords().iter().any(|kw| name_lower.contains(kw)) {
+        if Config::earphone_keywords()
+            .iter()
+            .any(|kw| name_lower.contains(kw))
+        {
             return (Some(dev_id.clone()), Some(name.clone()));
         }
     }
@@ -255,7 +266,10 @@ pub fn discover_tracked_earphone(
 
 pub fn print_devices_summary(enumerator: &IMMDeviceEnumerator) {
     let collection = match unsafe {
-        enumerator.EnumAudioEndpoints(eRender, windows::Win32::Media::Audio::DEVICE_STATE(0x0000000F))
+        enumerator.EnumAudioEndpoints(
+            eRender,
+            windows::Win32::Media::Audio::DEVICE_STATE(0x0000000F),
+        )
     } {
         Ok(c) => c,
         Err(_) => return,
@@ -277,7 +291,7 @@ pub fn print_devices_summary(enumerator: &IMMDeviceEnumerator) {
                     Err(_) => continue,
                 };
                 let state = match unsafe { imm.GetState() } {
-                    Ok(s) => match s.0 as u32 {
+                    Ok(s) => match s.0 {
                         1 => "Active",
                         2 => "Disabled",
                         4 => "Not Present",

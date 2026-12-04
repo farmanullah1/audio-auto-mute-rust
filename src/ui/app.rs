@@ -94,7 +94,10 @@ impl eframe::App for AudioGuardianApp {
                 }
 
                 ui.separator();
-                ui.label(format!("Audio Guardian Rust v{}", env!("CARGO_PKG_VERSION")));
+                ui.label(format!(
+                    "Audio Guardian Rust v{}",
+                    env!("CARGO_PKG_VERSION")
+                ));
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     if ui.button("Quit").clicked() {
                         ctx.send_viewport_cmd(egui::ViewportCommand::Close);

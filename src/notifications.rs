@@ -1,7 +1,7 @@
 use crate::logger;
 use std::thread;
 use windows::Win32::UI::Input::KeyboardAndMouse::{
-    keybd_event, KEYEVENTF_EXTENDEDKEY, KEYEVENTF_KEYUP,
+    KEYEVENTF_EXTENDEDKEY, KEYEVENTF_KEYUP, keybd_event,
 };
 
 const VK_MEDIA_PLAY_PAUSE: u8 = 0xB3;
@@ -9,8 +9,8 @@ const VK_MEDIA_PLAY_PAUSE: u8 = 0xB3;
 pub fn trigger_media_pause() {
     thread::spawn(|| {
         unsafe {
-            let _ = keybd_event(VK_MEDIA_PLAY_PAUSE, 0, KEYEVENTF_EXTENDEDKEY, 0);
-            let _ = keybd_event(
+            keybd_event(VK_MEDIA_PLAY_PAUSE, 0, KEYEVENTF_EXTENDEDKEY, 0);
+            keybd_event(
                 VK_MEDIA_PLAY_PAUSE,
                 0,
                 KEYEVENTF_EXTENDEDKEY | KEYEVENTF_KEYUP,
@@ -41,13 +41,22 @@ pub fn show_desktop_notification(title: &str, message: &str) {
             message_owned.replace("'", "''")
         );
         let result = std::process::Command::new("powershell")
-            .args(["-ExecutionPolicy", "Bypass", "-NoProfile", "-Command", &ps_script])
+            .args([
+                "-ExecutionPolicy",
+                "Bypass",
+                "-NoProfile",
+                "-Command",
+                &ps_script,
+            ])
             .output();
 
         match result {
             Ok(output) => {
                 if output.status.success() {
-                    logger::info(&format!("Toast notification shown: {} - {}", title_owned, message_owned));
+                    logger::info(&format!(
+                        "Toast notification shown: {} - {}",
+                        title_owned, message_owned
+                    ));
                 } else {
                     let stderr = String::from_utf8_lossy(&output.stderr);
                     logger::warn(&format!("Toast notification failed: {}", stderr));

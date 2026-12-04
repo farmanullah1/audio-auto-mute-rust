@@ -1,6 +1,6 @@
 use crate::ui::AudioGuardianApp;
-use crate::{get_default_render_device, is_device_active};
 use crate::ui::View;
+use crate::{get_default_render_device, is_device_active};
 use eframe::egui;
 
 pub struct StatusView;
@@ -52,7 +52,11 @@ impl StatusView {
                 } else {
                     egui::Color32::from_rgb(244, 67, 54)
                 };
-                let conn_text = if earphone_active { "Connected" } else { "Disconnected" };
+                let conn_text = if earphone_active {
+                    "Connected"
+                } else {
+                    "Disconnected"
+                };
                 ui.horizontal(|ui| {
                     ui.colored_label(conn_color, format!("Connection: {}", conn_text));
                 });
@@ -70,39 +74,46 @@ impl StatusView {
                 if let Some(left) = mon.battery_info.left {
                     ui.horizontal(|ui| {
                         ui.label("Left:");
-                        ui.add(egui::ProgressBar::new(left as f32 / 100.0)
-                            .text(format!("{}%", left))
-                            .desired_width(200.0));
+                        ui.add(
+                            egui::ProgressBar::new(left as f32 / 100.0)
+                                .text(format!("{}%", left))
+                                .desired_width(200.0),
+                        );
                     });
                 }
                 if let Some(right) = mon.battery_info.right {
                     ui.horizontal(|ui| {
                         ui.label("Right:");
-                        ui.add(egui::ProgressBar::new(right as f32 / 100.0)
-                            .text(format!("{}%", right))
-                            .desired_width(200.0));
+                        ui.add(
+                            egui::ProgressBar::new(right as f32 / 100.0)
+                                .text(format!("{}%", right))
+                                .desired_width(200.0),
+                        );
                     });
                 }
                 if let Some(case) = mon.battery_info.case {
                     ui.horizontal(|ui| {
                         ui.label("Case:");
-                        ui.add(egui::ProgressBar::new(case as f32 / 100.0)
-                            .text(format!("{}%", case))
-                            .desired_width(200.0));
+                        ui.add(
+                            egui::ProgressBar::new(case as f32 / 100.0)
+                                .text(format!("{}%", case))
+                                .desired_width(200.0),
+                        );
                     });
                 }
                 if mon.battery_info.left.is_none()
                     && mon.battery_info.right.is_none()
                     && mon.battery_info.case.is_none()
+                    && let Some(overall) = mon.battery_info.overall
                 {
-                    if let Some(overall) = mon.battery_info.overall {
-                        ui.horizontal(|ui| {
-                            ui.label("Overall:");
-                            ui.add(egui::ProgressBar::new(overall as f32 / 100.0)
+                    ui.horizontal(|ui| {
+                        ui.label("Overall:");
+                        ui.add(
+                            egui::ProgressBar::new(overall as f32 / 100.0)
                                 .text(format!("{}%", overall))
-                                .desired_width(200.0));
-                        });
-                    }
+                                .desired_width(200.0),
+                        );
+                    });
                 }
                 if mon.battery_info.left.is_none()
                     && mon.battery_info.right.is_none()
@@ -133,10 +144,9 @@ impl StatusView {
                         && mon.battery_info.charging_left.is_none()
                         && mon.battery_info.charging_right.is_none()
                         && mon.battery_info.charging_case.is_none()
+                        && let Some(c) = mon.battery_info.charging_overall
                     {
-                        if let Some(c) = mon.battery_info.charging_overall {
-                            ui.label(format!("Overall: {}", if c { "Yes" } else { "No" }));
-                        }
+                        ui.label(format!("Overall: {}", if c { "Yes" } else { "No" }));
                     }
                 } else {
                     ui.label("Charging data not available");
@@ -149,11 +159,11 @@ impl StatusView {
                 if mon.battery_history.is_empty() {
                     ui.label("No battery history yet. Connect earphones and wait for samples.");
                 } else {
-                    use egui_plot::{Plot, PlotPoints, Line};
+                    use egui_plot::{Line, Plot, PlotPoints};
                     let points: PlotPoints = mon
                         .battery_history
                         .iter()
-                        .map(|(x, y)| [*x as f64, *y as f64])
+                        .map(|(x, y)| [(*x), (*y)])
                         .collect();
                     Plot::new("battery_history")
                         .view_aspect(2.0)
@@ -176,7 +186,11 @@ impl StatusView {
                 ui.heading("Default Output");
                 let (def_id, def_name) = get_default_render_device(&mon.enumerator);
                 let def_name = def_name.as_deref().unwrap_or("None");
-                let def_status = if def_id.is_some() { "Active" } else { "Inactive" };
+                let def_status = if def_id.is_some() {
+                    "Active"
+                } else {
+                    "Inactive"
+                };
                 ui.label(format!("Device: {}", def_name));
                 ui.label(format!("Status: {}", def_status));
             });

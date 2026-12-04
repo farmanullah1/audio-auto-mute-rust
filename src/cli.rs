@@ -1,5 +1,5 @@
-use clap::Parser;
 use crate::config::Config;
+use clap::Parser;
 
 #[derive(Parser, Debug)]
 #[command(author, version, about = "Windows Audio Auto-Mute Guardian: Mutes speakers when wireless earphones disconnect.", long_about = None)]

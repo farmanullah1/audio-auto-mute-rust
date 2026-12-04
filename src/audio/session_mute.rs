@@ -1,16 +1,16 @@
 use crate::logger;
 use std::ptr;
-use windows::core::{Interface, Result, GUID};
+use windows::Win32::Foundation::CloseHandle;
 use windows::Win32::Media::Audio::{
-    eConsole, eRender, ISimpleAudioVolume, IAudioSessionControl2,
-    IAudioSessionEnumerator, IAudioSessionManager2, IMMDeviceEnumerator,
+    IAudioSessionControl2, IAudioSessionEnumerator, IAudioSessionManager2, IMMDeviceEnumerator,
+    ISimpleAudioVolume, eConsole, eRender,
 };
 use windows::Win32::System::Com::CLSCTX_ALL;
 use windows::Win32::System::Diagnostics::ToolHelp::{
-    CreateToolhelp32Snapshot, Process32First, Process32Next, PROCESSENTRY32, TH32CS_SNAPPROCESS,
+    CreateToolhelp32Snapshot, PROCESSENTRY32, Process32First, Process32Next, TH32CS_SNAPPROCESS,
 };
 use windows::Win32::System::Threading::GetCurrentProcessId;
-use windows::Win32::Foundation::CloseHandle;
+use windows::core::{GUID, Interface, Result};
 
 /// Get the process name for a given PID using ToolHelp32 snapshot
 fn get_process_name(pid: u32) -> Option<String> {
@@ -23,7 +23,9 @@ fn get_process_name(pid: u32) -> Option<String> {
                 if Process32First(snapshot, &mut entry).is_ok() {
                     loop {
                         if entry.th32ProcessID == pid {
-                            let name = entry.szExeFile.iter()
+                            let name = entry
+                                .szExeFile
+                                .iter()
                                 .take_while(|&&c| c != 0)
                                 .map(|&c| c as u8 as char)
                                 .collect::<String>();
@@ -59,20 +61,15 @@ pub fn mute_session_by_process(
     let process_name_lower = process_name.to_lowercase();
 
     // Activate IAudioSessionManager2 from the default audio endpoint
-    let device = unsafe {
-        enumerator.GetDefaultAudioEndpoint(eRender, eConsole)?
-    };
+    let device = unsafe { enumerator.GetDefaultAudioEndpoint(eRender, eConsole)? };
 
-    let session_manager2: IAudioSessionManager2 = unsafe {
-        device.Activate::<IAudioSessionManager2>(CLSCTX_ALL, None)?
-    };
+    let session_manager2: IAudioSessionManager2 =
+        unsafe { device.Activate::<IAudioSessionManager2>(CLSCTX_ALL, None)? };
 
     // Get the session enumerator
-    let session_enum: IAudioSessionEnumerator = unsafe {
-        session_manager2.GetSessionEnumerator()?
-    };
+    let session_enum: IAudioSessionEnumerator = unsafe { session_manager2.GetSessionEnumerator()? };
 
-    let count = unsafe { session_enum.GetCount()? } as i32;
+    let count = unsafe { session_enum.GetCount()? };
 
     let mut muted_any = false;
 
@@ -103,26 +100,24 @@ pub fn mute_session_by_process(
         }
 
         // Get session identifier for ISimpleAudioVolume lookup
-        let session_id: windows::core::PWSTR = match unsafe { session_control2.GetSessionIdentifier() } {
-            Ok(sid) => sid,
-            Err(_) => continue,
-        };
-
-        // Get ISimpleAudioVolume for this session
-        let simple_volume: ISimpleAudioVolume =
-            match unsafe {
-                session_manager2.GetSimpleAudioVolume(
-                    Some(session_id.0 as *const GUID),
-                    0, // stream flags
-                )
-            } {
-                Ok(sv) => sv,
+        let session_id: windows::core::PWSTR =
+            match unsafe { session_control2.GetSessionIdentifier() } {
+                Ok(sid) => sid,
                 Err(_) => continue,
             };
 
-        let _ = unsafe {
-            simple_volume.SetMute(mute.into(), ptr::null())
+        // Get ISimpleAudioVolume for this session
+        let simple_volume: ISimpleAudioVolume = match unsafe {
+            session_manager2.GetSimpleAudioVolume(
+                Some(session_id.0 as *const GUID),
+                0, // stream flags
+            )
+        } {
+            Ok(sv) => sv,
+            Err(_) => continue,
         };
+
+        let _ = unsafe { simple_volume.SetMute(mute, ptr::null()) };
 
         muted_any = true;
         logger::info(&format!(
@@ -174,19 +169,14 @@ pub fn are_processes_muted(
         return Ok(false);
     }
 
-    let device = unsafe {
-        enumerator.GetDefaultAudioEndpoint(eRender, eConsole)?
-    };
+    let device = unsafe { enumerator.GetDefaultAudioEndpoint(eRender, eConsole)? };
 
-    let session_manager2: IAudioSessionManager2 = unsafe {
-        device.Activate::<IAudioSessionManager2>(CLSCTX_ALL, None)?
-    };
+    let session_manager2: IAudioSessionManager2 =
+        unsafe { device.Activate::<IAudioSessionManager2>(CLSCTX_ALL, None)? };
 
-    let session_enum: IAudioSessionEnumerator = unsafe {
-        session_manager2.GetSessionEnumerator()?
-    };
+    let session_enum: IAudioSessionEnumerator = unsafe { session_manager2.GetSessionEnumerator()? };
 
-    let count = unsafe { session_enum.GetCount()? } as i32;
+    let count = unsafe { session_enum.GetCount()? };
 
     for i in 0..count {
         let session_control = match unsafe { session_enum.GetSession(i) } {
@@ -209,25 +199,25 @@ pub fn are_processes_muted(
             None => continue,
         };
 
-        if !process_names.iter().any(|p| p.to_lowercase() == proc_name.to_lowercase()) {
+        if !process_names
+            .iter()
+            .any(|p| p.to_lowercase() == proc_name.to_lowercase())
+        {
             continue;
         }
 
-        let session_id: windows::core::PWSTR = match unsafe { session_control2.GetSessionIdentifier() } {
-            Ok(sid) => sid,
-            Err(_) => continue,
-        };
-
-        let simple_volume: ISimpleAudioVolume =
-            match unsafe {
-                session_manager2.GetSimpleAudioVolume(
-                    Some(session_id.0 as *const GUID),
-                    0,
-                )
-            } {
-                Ok(sv) => sv,
+        let session_id: windows::core::PWSTR =
+            match unsafe { session_control2.GetSessionIdentifier() } {
+                Ok(sid) => sid,
                 Err(_) => continue,
             };
+
+        let simple_volume: ISimpleAudioVolume = match unsafe {
+            session_manager2.GetSimpleAudioVolume(Some(session_id.0 as *const GUID), 0)
+        } {
+            Ok(sv) => sv,
+            Err(_) => continue,
+        };
 
         let is_muted = match unsafe { simple_volume.GetMute() } {
             Ok(m) => m.as_bool(),

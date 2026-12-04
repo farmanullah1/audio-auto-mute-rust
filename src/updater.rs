@@ -57,7 +57,10 @@ pub fn check_for_updates(current_version: &str) -> Option<UpdateInfo> {
         }
         Ok(out) => {
             let stderr = String::from_utf8_lossy(&out.stderr);
-            logger::warn(&format!("Update check failed (status {}): {}", out.status, stderr));
+            logger::warn(&format!(
+                "Update check failed (status {}): {}",
+                out.status, stderr
+            ));
             None
         }
         Err(e) => {
@@ -129,7 +132,13 @@ pub fn download_and_apply_update(download_url: &str) {
                 );
 
                 let _ = Command::new("powershell")
-                    .args(["-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", &replace_script])
+                    .args([
+                        "-NoProfile",
+                        "-ExecutionPolicy",
+                        "Bypass",
+                        "-Command",
+                        &replace_script,
+                    ])
                     .spawn();
 
                 logger::info("Update applied. Restarting application...");

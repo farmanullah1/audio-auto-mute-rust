@@ -4,8 +4,8 @@ pub mod cli;
 pub mod config;
 pub mod logger;
 pub mod notifications;
-pub mod updater;
 pub mod ui;
+pub mod updater;
 
 pub use audio::*;
 pub use battery::*;

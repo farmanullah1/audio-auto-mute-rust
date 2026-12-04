@@ -1,58 +1,56 @@
 use std::fs::OpenOptions;
-use tracing_subscriber::{fmt, EnvFilter};
 use tracing_subscriber::prelude::*;
+use tracing_subscriber::{EnvFilter, fmt};
 
 pub fn setup_logger(level: &str, log_file: Option<&str>) {
     match log_file {
-        Some(path) => {
-            match OpenOptions::new().create(true).append(true).open(path) {
-                Ok(file) => {
-                    let filter = EnvFilter::try_from_default_env()
-                        .unwrap_or_else(|_| EnvFilter::new(level));
-                    let console_layer = fmt::layer()
-                        .with_timer(tracing_subscriber::fmt::time::LocalTime::rfc_3339())
-                        .with_target(false)
-                        .with_thread_ids(false)
-                        .with_file(false)
-                        .with_line_number(false)
-                        .with_ansi(true)
-                        .with_writer(std::io::stdout);
-                    let file_layer = fmt::layer()
-                        .with_timer(tracing_subscriber::fmt::time::LocalTime::rfc_3339())
-                        .with_target(false)
-                        .with_thread_ids(false)
-                        .with_file(false)
-                        .with_line_number(false)
-                        .with_ansi(false)
-                        .with_writer(file);
-                    tracing_subscriber::registry()
-                        .with(filter)
-                        .with(console_layer)
-                        .with(file_layer)
-                        .init();
-                }
-                Err(_) => {
-                    let filter = EnvFilter::try_from_default_env()
-                        .unwrap_or_else(|_| EnvFilter::new(level));
-                    let console_layer = fmt::layer()
-                        .with_timer(tracing_subscriber::fmt::time::LocalTime::rfc_3339())
-                        .with_target(false)
-                        .with_thread_ids(false)
-                        .with_file(false)
-                        .with_line_number(false)
-                        .with_ansi(true)
-                        .with_writer(std::io::stdout);
-                    tracing_subscriber::registry()
-                        .with(filter)
-                        .with(console_layer)
-                        .init();
-                    tracing::warn!("Failed to open log file: {}", path);
-                }
+        Some(path) => match OpenOptions::new().create(true).append(true).open(path) {
+            Ok(file) => {
+                let filter =
+                    EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new(level));
+                let console_layer = fmt::layer()
+                    .with_timer(tracing_subscriber::fmt::time::LocalTime::rfc_3339())
+                    .with_target(false)
+                    .with_thread_ids(false)
+                    .with_file(false)
+                    .with_line_number(false)
+                    .with_ansi(true)
+                    .with_writer(std::io::stdout);
+                let file_layer = fmt::layer()
+                    .with_timer(tracing_subscriber::fmt::time::LocalTime::rfc_3339())
+                    .with_target(false)
+                    .with_thread_ids(false)
+                    .with_file(false)
+                    .with_line_number(false)
+                    .with_ansi(false)
+                    .with_writer(file);
+                tracing_subscriber::registry()
+                    .with(filter)
+                    .with(console_layer)
+                    .with(file_layer)
+                    .init();
             }
-        }
+            Err(_) => {
+                let filter =
+                    EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new(level));
+                let console_layer = fmt::layer()
+                    .with_timer(tracing_subscriber::fmt::time::LocalTime::rfc_3339())
+                    .with_target(false)
+                    .with_thread_ids(false)
+                    .with_file(false)
+                    .with_line_number(false)
+                    .with_ansi(true)
+                    .with_writer(std::io::stdout);
+                tracing_subscriber::registry()
+                    .with(filter)
+                    .with(console_layer)
+                    .init();
+                tracing::warn!("Failed to open log file: {}", path);
+            }
+        },
         None => {
-            let filter = EnvFilter::try_from_default_env()
-                .unwrap_or_else(|_| EnvFilter::new(level));
+            let filter =
+                EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new(level));
             let console_layer = fmt::layer()
                 .with_timer(tracing_subscriber::fmt::time::LocalTime::rfc_3339())
                 .with_target(false)

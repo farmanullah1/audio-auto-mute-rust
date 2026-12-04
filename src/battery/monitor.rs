@@ -76,17 +76,33 @@ pub fn print_battery_summary(info: &EarphoneBatteryInfo, target_name: Option<&st
     println!("Left Earbud:     {}", info.format_percentage(info.left));
     println!("Right Earbud:    {}", info.format_percentage(info.right));
     println!("Charging Case:   {}", info.format_percentage(info.case));
-    if info.overall.is_some() || (info.left.is_none() && info.right.is_none() && info.case.is_none()) {
+    if info.overall.is_some()
+        || (info.left.is_none() && info.right.is_none() && info.case.is_none())
+    {
         println!("Overall Battery: {}", info.format_percentage(info.overall));
     }
     println!("\nCharging:");
-    println!("Left:            {}", info.format_charging(info.charging_left));
-    println!("Right:           {}", info.format_charging(info.charging_right));
-    println!("Case:            {}", info.format_charging(info.charging_case));
+    println!(
+        "Left:            {}",
+        info.format_charging(info.charging_left)
+    );
+    println!(
+        "Right:           {}",
+        info.format_charging(info.charging_right)
+    );
+    println!(
+        "Case:            {}",
+        info.format_charging(info.charging_case)
+    );
     if info.overall.is_some()
-        || (info.charging_left.is_none() && info.charging_right.is_none() && info.charging_case.is_none())
+        || (info.charging_left.is_none()
+            && info.charging_right.is_none()
+            && info.charging_case.is_none())
     {
-        println!("Overall:         {}", info.format_charging(info.charging_overall));
+        println!(
+            "Overall:         {}",
+            info.format_charging(info.charging_overall)
+        );
     }
     println!("{}", "=".repeat(50));
     println!();

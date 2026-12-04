@@ -2,6 +2,7 @@ use crate::audio::devices::{get_device_enumerator, get_endpoint_volume};
 use crate::config::SavedDeviceState;
 use crate::logger;
 use std::collections::HashMap;
+use std::time::Instant;
 
 pub fn mute_endpoint(
     device_id: &str,
@@ -12,7 +13,7 @@ pub fn mute_endpoint(
     let enumerator = match get_device_enumerator() {
         Ok(e) => e,
         Err(_) => {
-            logger::warn(&format!("Could not create device enumerator"));
+            logger::warn("Could not create device enumerator");
             return false;
         }
     };
@@ -20,20 +21,17 @@ pub fn mute_endpoint(
     let volume = match get_endpoint_volume(&enumerator, device_id) {
         Some(v) => v,
         None => {
-            logger::warn(&format!("Could not acquire volume interface for: {}", device_name));
+            logger::warn(&format!(
+                "Could not acquire volume interface for: {}",
+                device_name
+            ));
             return false;
         }
     };
 
-    let current_mute = match volume.GetMute() {
-        Ok(mute) => mute,
-        Err(_) => false,
-    };
+    let current_mute = volume.GetMute().unwrap_or_default();
 
-    let current_vol = match volume.GetMasterVolumeLevelScalar() {
-        Ok(v) => v,
-        Err(_) => 0.0,
-    };
+    let current_vol = volume.GetMasterVolumeLevelScalar().unwrap_or(0.0);
 
     if current_mute {
         logger::info(&format!(
@@ -48,6 +46,7 @@ pub fn mute_endpoint(
                 previous_vol: current_vol,
                 script_muted: false,
                 volume_reduced: false,
+                state_changed_at: Some(Instant::now()),
             },
         );
         return true;
@@ -61,6 +60,7 @@ pub fn mute_endpoint(
             previous_vol: current_vol,
             script_muted: true,
             volume_reduced: false,
+            state_changed_at: Some(Instant::now()),
         },
     );
 
@@ -126,10 +126,29 @@ pub fn restore_endpoint(
         None => return false,
     };
 
+    // Protect manual user changes: if user manually muted after the app muted,
+    // don't override their choice
+    if state_info.script_muted {
+        let current_mute = volume.GetMute().unwrap_or(false);
+        if current_mute {
+            logger::info(&format!(
+                "Device '{}' was manually muted after auto-mute; respecting user choice.",
+                state_info.name
+            ));
+            if let Some(state) = saved_states.get_mut(device_id) {
+                state.script_muted = false;
+            }
+            return true;
+        }
+    }
+
     match volume.SetMute(false) {
         Ok(_) => {}
         Err(e) => {
-            logger::error(&format!("Failed to restore mute state for '{}': {}", state_info.name, e));
+            logger::error(&format!(
+                "Failed to restore mute state for '{}': {}",
+                state_info.name, e
+            ));
             return false;
         }
     }
@@ -180,7 +199,10 @@ pub fn run_test_mute() -> bool {
     };
     let default_name = default_name.unwrap_or_else(|| "Default Playback Device".to_string());
 
-    println!("Testing mute on default device: {} ({})", default_name, default_id);
+    println!(
+        "Testing mute on default device: {} ({})",
+        default_name, default_id
+    );
 
     let mut saved_states: HashMap<String, SavedDeviceState> = HashMap::new();
     if !mute_endpoint(&default_id, &default_name, &mut saved_states, None) {

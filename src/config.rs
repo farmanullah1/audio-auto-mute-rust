@@ -1,9 +1,9 @@
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::path::PathBuf;
+use std::time::Instant;
 use windows::Win32::System::Registry::{
-    HKEY_CURRENT_USER, KEY_ALL_ACCESS, RegCreateKeyExW, RegDeleteValueW, RegSetValueExW,
-    REG_SZ,
+    HKEY_CURRENT_USER, KEY_ALL_ACCESS, REG_SZ, RegCreateKeyExW, RegDeleteValueW, RegSetValueExW,
 };
 use windows::core::PCWSTR;
 
@@ -111,7 +111,12 @@ impl Default for Config {
 impl Config {
     pub fn config_dir() -> PathBuf {
         directories::UserDirs::new()
-            .map(|d| d.home_dir().to_path_buf().join(".config").join("Audio Guardian Rust"))
+            .map(|d| {
+                d.home_dir()
+                    .to_path_buf()
+                    .join(".config")
+                    .join("Audio Guardian Rust")
+            })
             .unwrap_or_else(|| std::env::current_dir().unwrap_or_default().join("config"))
     }
 
@@ -140,49 +145,62 @@ impl Config {
         let mut changed = false;
 
         if self.low_battery_threshold > 100 {
-            tracing::warn!("low_battery_threshold {} > 100, clamping to 100", self.low_battery_threshold);
+            tracing::warn!(
+                "low_battery_threshold {} > 100, clamping to 100",
+                self.low_battery_threshold
+            );
             self.low_battery_threshold = 100;
             changed = true;
         }
 
         if self.battery_check_interval_secs <= 0.0 {
-            tracing::warn!("battery_check_interval_secs {} <= 0, resetting to 30.0", self.battery_check_interval_secs);
+            tracing::warn!(
+                "battery_check_interval_secs {} <= 0, resetting to 30.0",
+                self.battery_check_interval_secs
+            );
             self.battery_check_interval_secs = 30.0;
             changed = true;
         }
 
         if self.poll_interval_secs <= 0.0 {
-            tracing::warn!("poll_interval_secs {} <= 0, resetting to 1.0", self.poll_interval_secs);
+            tracing::warn!(
+                "poll_interval_secs {} <= 0, resetting to 1.0",
+                self.poll_interval_secs
+            );
             self.poll_interval_secs = 1.0;
             changed = true;
         }
 
-        if let Some(cap) = self.safe_volume_cap {
-            if cap > 100 {
-                tracing::warn!("safe_volume_cap {} > 100, clamping to 100", cap);
-                self.safe_volume_cap = Some(100);
-                changed = true;
-            }
+        if let Some(cap) = self.safe_volume_cap
+            && cap > 100
+        {
+            tracing::warn!("safe_volume_cap {} > 100, clamping to 100", cap);
+            self.safe_volume_cap = Some(100);
+            changed = true;
         }
 
         // Validate quiet hours format (HH:MM)
         if self.quiet_hours_enabled {
             if !is_valid_time_format(&self.quiet_hours_start) {
-                tracing::warn!("quiet_hours_start '{}' invalid HH:MM, resetting to 22:00", self.quiet_hours_start);
+                tracing::warn!(
+                    "quiet_hours_start '{}' invalid HH:MM, resetting to 22:00",
+                    self.quiet_hours_start
+                );
                 self.quiet_hours_start = "22:00".to_string();
                 changed = true;
             }
             if !is_valid_time_format(&self.quiet_hours_end) {
-                tracing::warn!("quiet_hours_end '{}' invalid HH:MM, resetting to 07:00", self.quiet_hours_end);
+                tracing::warn!(
+                    "quiet_hours_end '{}' invalid HH:MM, resetting to 07:00",
+                    self.quiet_hours_end
+                );
                 self.quiet_hours_end = "07:00".to_string();
                 changed = true;
             }
         }
 
-        if changed {
-            if let Err(e) = self.save() {
-                tracing::warn!("Failed to save validated config: {}", e);
-            }
+        if changed && let Err(e) = self.save() {
+            tracing::warn!("Failed to save validated config: {}", e);
         }
     }
 
@@ -191,9 +209,8 @@ impl Config {
         if let Some(parent) = path.parent() {
             std::fs::create_dir_all(parent)?;
         }
-        let data = serde_json::to_string_pretty(self).map_err(|e| {
-            std::io::Error::new(std::io::ErrorKind::Other, e.to_string())
-        })?;
+        let data =
+            serde_json::to_string_pretty(self).map_err(|e| std::io::Error::other(e.to_string()))?;
         std::fs::write(path, data)
     }
 
@@ -229,31 +246,20 @@ impl Config {
         };
 
         if result.is_err() {
-            return Err(std::io::Error::new(
-                std::io::ErrorKind::Other,
-                "Failed to open startup registry key",
-            ));
+            return Err(std::io::Error::other("Failed to open startup registry key"));
         }
 
         let data: Vec<u16> = exe_path_str.encode_utf16().chain(Some(0)).collect();
-        let data_bytes = unsafe {
-            std::slice::from_raw_parts(data.as_ptr() as *const u8, data.len() * 2)
-        };
-        let result = unsafe {
-            RegSetValueExW(
-                hkey,
-                value_name,
-                Some(0),
-                REG_SZ,
-                Some(data_bytes),
-            )
-        };
+        let data_bytes =
+            unsafe { std::slice::from_raw_parts(data.as_ptr() as *const u8, data.len() * 2) };
+        let result = unsafe { RegSetValueExW(hkey, value_name, Some(0), REG_SZ, Some(data_bytes)) };
 
-        unsafe { let _ = windows::Win32::System::Registry::RegCloseKey(hkey); }
+        unsafe {
+            let _ = windows::Win32::System::Registry::RegCloseKey(hkey);
+        }
 
         if result.is_err() {
-            return Err(std::io::Error::new(
-                std::io::ErrorKind::Other,
+            return Err(std::io::Error::other(
                 "Failed to set startup registry value",
             ));
         }
@@ -286,24 +292,17 @@ impl Config {
         };
 
         if result.is_err() {
-            return Err(std::io::Error::new(
-                std::io::ErrorKind::Other,
-                "Failed to open startup registry key",
-            ));
+            return Err(std::io::Error::other("Failed to open startup registry key"));
         }
 
-        let result = unsafe {
-            RegDeleteValueW(
-                hkey,
-                value_name,
-            )
-        };
+        let result = unsafe { RegDeleteValueW(hkey, value_name) };
 
-        unsafe { let _ = windows::Win32::System::Registry::RegCloseKey(hkey); }
+        unsafe {
+            let _ = windows::Win32::System::Registry::RegCloseKey(hkey);
+        }
 
         if result.is_err() {
-            return Err(std::io::Error::new(
-                std::io::ErrorKind::Other,
+            return Err(std::io::Error::other(
                 "Failed to delete startup registry value",
             ));
         }
@@ -312,10 +311,7 @@ impl Config {
     }
 
     pub fn get_profile_for_device(&self, device_id: &str) -> DeviceProfile {
-        self.profiles
-            .get(device_id)
-            .cloned()
-            .unwrap_or_default()
+        self.profiles.get(device_id).cloned().unwrap_or_default()
     }
 }
 
@@ -326,6 +322,8 @@ pub struct SavedDeviceState {
     pub previous_vol: f32,
     pub script_muted: bool,
     pub volume_reduced: bool,
+    #[serde(skip_serializing, skip_deserializing)]
+    pub state_changed_at: Option<Instant>,
 }
 
 impl SavedDeviceState {
@@ -336,6 +334,7 @@ impl SavedDeviceState {
             previous_vol,
             script_muted: !previous_mute,
             volume_reduced: false,
+            state_changed_at: Some(Instant::now()),
         }
     }
 }
@@ -367,8 +366,8 @@ pub fn is_quiet_hours(start: &str, end: &str) -> bool {
     }
 }
 
-    #[cfg(test)]
-    mod tests {
+#[cfg(test)]
+mod tests {
     use super::*;
 
     #[test]
@@ -403,6 +402,7 @@ pub fn is_quiet_hours(start: &str, end: &str) -> bool {
     }
 
     #[test]
+    #[allow(clippy::field_reassign_with_default)]
     fn test_config_validation_ranges() {
         let mut cfg = Config::default();
         cfg.low_battery_threshold = 150;
@@ -414,5 +414,51 @@ pub fn is_quiet_hours(start: &str, end: &str) -> bool {
         assert_eq!(cfg.battery_check_interval_secs, 30.0);
         assert_eq!(cfg.poll_interval_secs, 1.0);
         assert_eq!(cfg.safe_volume_cap, Some(100));
+    }
+
+    #[test]
+    fn test_get_profile_for_device() {
+        let mut cfg = Config::default();
+        assert_eq!(cfg.get_profile_for_device("nonexistent").name, "Default");
+        assert_eq!(
+            cfg.get_profile_for_device("nonexistent")
+                .low_battery_threshold,
+            20
+        );
+
+        let custom = DeviceProfile {
+            name: "Custom Earphones".to_string(),
+            low_battery_threshold: 30,
+            safe_volume_cap: Some(50),
+            mute_new_default_only: false,
+            pause_media_on_disconnect: true,
+            notify_on_disconnect: false,
+        };
+        cfg.profiles
+            .insert("test-device-id".to_string(), custom.clone());
+        let profile = cfg.get_profile_for_device("test-device-id");
+        assert_eq!(profile.name, "Custom Earphones");
+        assert_eq!(profile.low_battery_threshold, 30);
+        assert_eq!(profile.safe_volume_cap, Some(50));
+        assert!(!profile.mute_new_default_only);
+        assert!(profile.pause_media_on_disconnect);
+        assert!(!profile.notify_on_disconnect);
+    }
+
+    #[test]
+    fn test_quiet_hours_overnight() {
+        // Overnight range: start > end means overnight (e.g., 22:00 to 07:00)
+        // Just verify the function doesn't panic and returns a bool
+        let _ = crate::config::is_quiet_hours("22:00", "07:00");
+        let _ = crate::config::is_quiet_hours("23:00", "06:00");
+        let _ = crate::config::is_quiet_hours("00:00", "23:59");
+    }
+
+    #[test]
+    fn test_quiet_hours_same_day() {
+        // Same-day range: start <= end (e.g., 09:00 to 17:00)
+        let _ = crate::config::is_quiet_hours("09:00", "17:00");
+        let _ = crate::config::is_quiet_hours("00:00", "00:00");
+        let _ = crate::config::is_quiet_hours("23:59", "23:59");
     }
 }

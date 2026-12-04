@@ -2,16 +2,16 @@ use crate::audio::devices::{
     discover_tracked_earphone, get_default_render_device, get_device_enumerator,
     get_endpoint_volume, is_device_active, pwstr_to_string,
 };
-use crate::audio::session_mute::mute_processes;
 use crate::audio::mute::{mute_endpoint, restore_endpoint};
-use crate::{EarphoneBatteryInfo, query_bluetooth_battery};
+use crate::audio::session_mute::mute_processes;
 use crate::config::{Config, DeviceProfile, SavedDeviceState};
 use crate::logger;
 use crate::notifications::{show_desktop_notification, trigger_media_pause};
+use crate::{EarphoneBatteryInfo, query_bluetooth_battery};
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
-use windows::Win32::Media::Audio::{eConsole, eRender, IMMDeviceEnumerator};
+use windows::Win32::Media::Audio::{IMMDeviceEnumerator, eConsole, eRender};
 
 pub struct AudioAutoMuteMonitor {
     pub enumerator: IMMDeviceEnumerator,
@@ -45,7 +45,16 @@ pub struct AudioAutoMuteMonitor {
     pub app_mute_processes: Vec<String>,
     pub battery_history: Vec<(f64, f64)>,
     pub history_start: Option<Instant>,
+    pub last_disconnect_time: Option<Instant>,
+    pub last_reconnect_time: Option<Instant>,
 }
+
+// SAFETY: AudioAutoMuteMonitor holds an IMMDeviceEnumerator obtained under
+// COINIT_MULTITHREADED, which makes COM interfaces free-threaded and safe to
+// access from any thread. The Mutex serializes all access, so Send/Sync is
+// safe as long as callers don't leak raw interface pointers across threads.
+unsafe impl Send for AudioAutoMuteMonitor {}
+unsafe impl Sync for AudioAutoMuteMonitor {}
 
 impl AudioAutoMuteMonitor {
     pub fn new(config: &Config) -> windows::core::Result<Self> {
@@ -89,6 +98,8 @@ impl AudioAutoMuteMonitor {
             app_mute_processes: config.app_mute_processes.clone(),
             battery_history: Vec::new(),
             history_start: None,
+            last_disconnect_time: None,
+            last_reconnect_time: None,
         })
     }
 
@@ -97,8 +108,11 @@ impl AudioAutoMuteMonitor {
         self.last_default_id = cur_def_id.clone();
         self.last_default_name = cur_def_name.clone();
 
-        let (earphone_id, earphone_name) =
-            discover_tracked_earphone(&self.enumerator, self.target_earphone_name.as_deref(), self.target_earphone_id.as_deref());
+        let (earphone_id, earphone_name) = discover_tracked_earphone(
+            &self.enumerator,
+            self.target_earphone_name.as_deref(),
+            self.target_earphone_id.as_deref(),
+        );
         self.tracked_earphone_id = earphone_id.clone();
         self.tracked_earphone_name = earphone_name.clone();
 
@@ -161,10 +175,10 @@ impl AudioAutoMuteMonitor {
                         self.warned_low_battery.insert(label.to_string(), *v);
                     }
                 } else {
-                    if let Some(last) = self.warned_low_battery.get(*label) {
-                        if *v > *last + 5 {
-                            self.warned_low_battery.remove(*label);
-                        }
+                    if let Some(last) = self.warned_low_battery.get(*label)
+                        && *v > *last + 5
+                    {
+                        self.warned_low_battery.remove(*label);
                     }
                 }
             }
@@ -177,8 +191,11 @@ impl AudioAutoMuteMonitor {
         }
 
         let now = Instant::now();
-        if !force && now.duration_since(self.last_battery_check_time).as_secs_f64()
-            < self.battery_check_interval_secs
+        if !force
+            && now
+                .duration_since(self.last_battery_check_time)
+                .as_secs_f64()
+                < self.battery_check_interval_secs
         {
             return self.battery_info.clone();
         }
@@ -193,9 +210,11 @@ impl AudioAutoMuteMonitor {
             Vec::new()
         };
 
-        match query_bluetooth_battery(
-            if candidates.is_empty() { None } else { Some(&candidates) },
-        ) {
+        match query_bluetooth_battery(if candidates.is_empty() {
+            None
+        } else {
+            Some(&candidates)
+        }) {
             Ok(mut new_info) => {
                 let earphone_active = if let Some(ref id) = self.tracked_earphone_id {
                     is_device_active(&self.enumerator, id)
@@ -227,12 +246,16 @@ impl AudioAutoMuteMonitor {
 
                 self.battery_info = new_info.clone();
 
-                if changed && (self.battery_info.overall.is_some()
-                    || self.battery_info.left.is_some()
-                    || self.battery_info.right.is_some()
-                    || self.battery_info.case.is_some())
+                if changed
+                    && (self.battery_info.overall.is_some()
+                        || self.battery_info.left.is_some()
+                        || self.battery_info.right.is_some()
+                        || self.battery_info.case.is_some())
                 {
-                    logger::info(&format!("Battery status: {}", self.battery_info.summary_str()));
+                    logger::info(&format!(
+                        "Battery status: {}",
+                        self.battery_info.summary_str()
+                    ));
                 }
 
                 self.check_low_battery_warnings(&self.battery_info.clone());
@@ -243,7 +266,9 @@ impl AudioAutoMuteMonitor {
                 if self.history_start.is_none() {
                     self.history_start = Some(now);
                 }
-                let battery_val = self.battery_info.overall
+                let battery_val = self
+                    .battery_info
+                    .overall
                     .or(self.battery_info.left)
                     .or(self.battery_info.right)
                     .unwrap_or(0) as f64;
@@ -268,11 +293,19 @@ impl AudioAutoMuteMonitor {
         } else {
             false
         };
-        let conn_str = if earphone_active { "Connected" } else { "Disconnected" };
+        let conn_str = if earphone_active {
+            "Connected"
+        } else {
+            "Disconnected"
+        };
 
         let (cur_def_id, cur_def_name) = get_default_render_device(&self.enumerator);
         let def_name = cur_def_name.as_deref().unwrap_or("None").to_string();
-        let def_status = if cur_def_id.is_some() { "Active" } else { "Inactive" };
+        let def_status = if cur_def_id.is_some() {
+            "Active"
+        } else {
+            "Inactive"
+        };
 
         let b = &self.battery_info;
         let left_str = b.format_percentage(b.left);
@@ -303,9 +336,7 @@ impl AudioAutoMuteMonitor {
         lines.push(format!("Right Earbud:     {}", right_str));
         lines.push(format!("Charging Case:    {}", case_str));
 
-        if b.overall.is_some()
-            || (b.left.is_none() && b.right.is_none() && b.case.is_none())
-        {
+        if b.overall.is_some() || (b.left.is_none() && b.right.is_none() && b.case.is_none()) {
             lines.push(format!("Overall Battery:  {}", overall_str));
         }
 
@@ -325,11 +356,12 @@ impl AudioAutoMuteMonitor {
             if let Some(c) = b.charging_case {
                 lines.push(format!("Case:            {}", b.format_charging(Some(c))));
             }
-            if b.charging_overall.is_some() && b.charging_left.is_none() && b.charging_right.is_none()
+            if b.charging_overall.is_some()
+                && b.charging_left.is_none()
+                && b.charging_right.is_none()
+                && let Some(c) = b.charging_overall
             {
-                if let Some(c) = b.charging_overall {
-                    lines.push(format!("Overall:         {}", b.format_charging(Some(c))));
-                }
+                lines.push(format!("Overall:         {}", b.format_charging(Some(c))));
             }
         }
 
@@ -409,11 +441,11 @@ impl AudioAutoMuteMonitor {
         }
 
         // Load device profile if a tracked earphone is identified
-        if let Some(ref id) = self.tracked_earphone_id {
-            if self.current_profile.is_none() {
-                let cfg = self.config.lock().unwrap();
-                self.current_profile = Some(cfg.get_profile_for_device(id));
-            }
+        if let Some(ref id) = self.tracked_earphone_id
+            && self.current_profile.is_none()
+        {
+            let cfg = self.config.lock().unwrap();
+            self.current_profile = Some(cfg.get_profile_for_device(id));
         }
 
         let (cur_def_id, cur_def_name) = if let Some(id) = new_default_id {
@@ -449,6 +481,16 @@ impl AudioAutoMuteMonitor {
 
         // CASE 1: EARPHONES DISCONNECTED (Scenario A)
         if self.was_earphone_active_or_default && !earphone_active {
+            // Disconnect debounce: ignore rapid disconnect/reconnect cycles
+            const DEBOUNCE_SEC: f64 = 2.0;
+            if let Some(last) = self.last_disconnect_time
+                && last.elapsed().as_secs_f64() < DEBOUNCE_SEC
+            {
+                logger::debug("Disconnect debounce: ignoring rapid disconnect event");
+                return Ok(());
+            }
+            self.last_disconnect_time = Some(Instant::now());
+
             let mut cur_def_id = cur_def_id.clone();
             let mut cur_def_name = cur_def_name.clone().unwrap_or_default();
 
@@ -456,12 +498,12 @@ impl AudioAutoMuteMonitor {
                 for _ in 0..10 {
                     std::thread::sleep(std::time::Duration::from_millis(20));
                     let (new_id, new_name) = get_default_render_device(&self.enumerator);
-                    if let Some(nid) = new_id {
-                        if nid != tracked_str {
-                            cur_def_id = nid;
-                            cur_def_name = new_name.unwrap_or_default();
-                            break;
-                        }
+                    if let Some(nid) = new_id
+                        && nid != tracked_str
+                    {
+                        cur_def_id = nid;
+                        cur_def_name = new_name.unwrap_or_default();
+                        break;
                     }
                 }
             }
@@ -515,15 +557,9 @@ impl AudioAutoMuteMonitor {
 
                 // App-specific mute: mute configured processes when earphones disconnect
                 if self.app_specific_mute_enabled && !self.app_mute_processes.is_empty() {
-                    if let Err(e) = mute_processes(
-                        &self.enumerator,
-                        &self.app_mute_processes,
-                        true,
-                    ) {
-                        logger::warn(&format!(
-                            "App-specific mute failed: {}",
-                            e
-                        ));
+                    if let Err(e) = mute_processes(&self.enumerator, &self.app_mute_processes, true)
+                    {
+                        logger::warn(&format!("App-specific mute failed: {}", e));
                     } else {
                         logger::info("App-specific mute: muted configured processes on disconnect");
                     }
@@ -539,66 +575,68 @@ impl AudioAutoMuteMonitor {
                     self.battery_info.summary_str()
                 ));
 
-                logger::info("[STANDBY] Protection armed standby. Waiting for earphones to reconnect...");
+                logger::info(
+                    "[STANDBY] Protection armed standby. Waiting for earphones to reconnect...",
+                );
                 return Ok(());
             }
         }
 
         // CASE 2: MANUAL DEVICE SWITCH (Scenario B)
-        if earphone_active {
-            if cur_def_id != tracked_str {
-                if self.last_default_id.as_deref() != Some(&cur_def_id) {
-                    logger::info(&format!(
-                        "Default playback device changed to '{}', but earphones ('{}') are still connected. Treating as manual device switch (Scenario B); no mute applied.",
-                        cur_def_name.as_deref().unwrap_or("Unknown"),
-                        self.tracked_earphone_name.as_deref().unwrap_or("Unknown")
-                    ));
-                    self.last_default_id = Some(cur_def_id.clone());
-                    self.last_default_name = cur_def_name.clone();
-                    self.was_earphone_active_or_default = false;
-                    return Ok(());
-                }
-            }
+        if earphone_active
+            && cur_def_id != tracked_str
+            && self.last_default_id.as_deref() != Some(&cur_def_id)
+        {
+            logger::info(&format!(
+                "Default playback device changed to '{}', but earphones ('{}') are still connected. Treating as manual device switch (Scenario B); no mute applied.",
+                cur_def_name.as_deref().unwrap_or("Unknown"),
+                self.tracked_earphone_name.as_deref().unwrap_or("Unknown")
+            ));
+            self.last_default_id = Some(cur_def_id.clone());
+            self.last_default_name = cur_def_name.clone();
+            self.was_earphone_active_or_default = false;
+            return Ok(());
         }
 
         // CASE 3: EARPHONES RECONNECTED
-        if earphone_active {
-            if cur_def_id == tracked_str {
-                if !self.was_earphone_active_or_default {
-                    logger::info(&format!(
-                        "Wireless earphones reconnected and active as default: '{}'",
-                        self.tracked_earphone_name.as_deref().unwrap_or("Unknown")
-                    ));
-                    self.was_earphone_active_or_default = true;
-                    logger::info("[ARMED] Earphones are active. Laptop speakers will be muted if disconnected.");
+        if earphone_active && cur_def_id == tracked_str && !self.was_earphone_active_or_default {
+            // Reconnect debounce: ignore rapid disconnect/reconnect cycles
+            const DEBOUNCE_SEC: f64 = 2.0;
+            if let Some(last) = self.last_reconnect_time
+                && last.elapsed().as_secs_f64() < DEBOUNCE_SEC
+            {
+                logger::debug("Reconnect debounce: ignoring rapid reconnect event");
+                return Ok(());
+            }
+            self.last_reconnect_time = Some(Instant::now());
 
-                    if self.battery_monitoring_enabled {
-                        logger::info("Earphones connected. Refreshing battery status...");
-                        self.refresh_battery(true);
-                    }
+            logger::info(&format!(
+                "Wireless earphones reconnected and active as default: '{}'",
+                self.tracked_earphone_name.as_deref().unwrap_or("Unknown")
+            ));
+            self.was_earphone_active_or_default = true;
+            logger::info(
+                "[ARMED] Earphones are active. Laptop speakers will be muted if disconnected.",
+            );
 
-                    if self.restore_on_reconnect {
-                        logger::info("Restoring previous audio states for muted devices...");
-                        for dev_id in self.saved_device_states.keys().cloned().collect::<Vec<_>>() {
-                            restore_endpoint(&dev_id, &mut self.saved_device_states);
-                        }
-                    }
+            if self.battery_monitoring_enabled {
+                logger::info("Earphones connected. Refreshing battery status...");
+                self.refresh_battery(true);
+            }
 
-                    // App-specific unmute: unmute configured processes when earphones reconnect
-                    if self.app_specific_mute_enabled && !self.app_mute_processes.is_empty() {
-                        if let Err(e) = mute_processes(
-                            &self.enumerator,
-                            &self.app_mute_processes,
-                            false,
-                        ) {
-                            logger::warn(&format!(
-                                "App-specific unmute failed: {}",
-                                e
-                            ));
-                        } else {
-                            logger::info("App-specific unmute: unmuted configured processes on reconnect");
-                        }
-                    }
+            if self.restore_on_reconnect {
+                logger::info("Restoring previous audio states for muted devices...");
+                for dev_id in self.saved_device_states.keys().cloned().collect::<Vec<_>>() {
+                    restore_endpoint(&dev_id, &mut self.saved_device_states);
+                }
+            }
+
+            // App-specific unmute: unmute configured processes when earphones reconnect
+            if self.app_specific_mute_enabled && !self.app_mute_processes.is_empty() {
+                if let Err(e) = mute_processes(&self.enumerator, &self.app_mute_processes, false) {
+                    logger::warn(&format!("App-specific unmute failed: {}", e));
+                } else {
+                    logger::info("App-specific unmute: unmuted configured processes on reconnect");
                 }
             }
         }
@@ -612,51 +650,58 @@ impl AudioAutoMuteMonitor {
     pub fn heartbeat_check(&mut self) -> windows::core::Result<()> {
         match unsafe { self.enumerator.GetDefaultAudioEndpoint(eRender, eConsole) } {
             Ok(_) => {}
-        Err(e) => {
-            let hr = e.code().0 as i32;
-            if hr == -2147023174 || hr == -2147417848 || hr == -2147467259 {
-                logger::warn("Windows Audio COM service reconnected after system sleep/wake. Re-acquiring...");
-                match get_device_enumerator() {
-                    Ok(new_enum) => {
-                        self.enumerator = new_enum;
-                        logger::info("Successfully re-acquired audio device enumerator after system wake.");
-                        // Re-discover tracked earphone with new enumerator
-                        let (id, name) = discover_tracked_earphone(
-                            &self.enumerator,
-                            self.target_earphone_name.as_deref(),
-                            self.target_earphone_id.as_deref(),
-                        );
-                        self.tracked_earphone_id = id.clone();
-                        self.tracked_earphone_name = name;
-                        if let Some(ref id) = self.tracked_earphone_id {
-                            let earphone_active = is_device_active(&self.enumerator, id);
-                            let is_default = self.last_default_id.as_ref() == Some(id);
-                            self.was_earphone_active_or_default = earphone_active || is_default;
-                            logger::info(&format!(
-                                "Re-initialized tracked earphone: '{}' active={}",
-                                self.tracked_earphone_name.as_deref().unwrap_or("Unknown"),
-                                earphone_active
-                            ));
+            Err(e) => {
+                let hr = e.code().0;
+                if hr == -2147023174 || hr == -2147417848 || hr == -2147467259 {
+                    logger::warn(
+                        "Windows Audio COM service reconnected after system sleep/wake. Re-acquiring...",
+                    );
+                    match get_device_enumerator() {
+                        Ok(new_enum) => {
+                            self.enumerator = new_enum;
+                            logger::info(
+                                "Successfully re-acquired audio device enumerator after system wake.",
+                            );
+                            // Re-discover tracked earphone with new enumerator
+                            let (id, name) = discover_tracked_earphone(
+                                &self.enumerator,
+                                self.target_earphone_name.as_deref(),
+                                self.target_earphone_id.as_deref(),
+                            );
+                            self.tracked_earphone_id = id.clone();
+                            self.tracked_earphone_name = name;
+                            if let Some(ref id) = self.tracked_earphone_id {
+                                let earphone_active = is_device_active(&self.enumerator, id);
+                                let is_default = self.last_default_id.as_ref() == Some(id);
+                                self.was_earphone_active_or_default = earphone_active || is_default;
+                                logger::info(&format!(
+                                    "Re-initialized tracked earphone: '{}' active={}",
+                                    self.tracked_earphone_name.as_deref().unwrap_or("Unknown"),
+                                    earphone_active
+                                ));
+                            }
                         }
-                    }
-                    Err(re_err) => {
-                        logger::debug(&format!("Re-acquisition note: {}", re_err));
+                        Err(re_err) => {
+                            logger::debug(&format!("Re-acquisition note: {}", re_err));
+                        }
                     }
                 }
             }
-        }
         }
 
         self.process_state_transition("Heartbeat sync", None)?;
 
         // Charging awareness: auto-unmute when charging starts while in standby
-        let is_charging = self.battery_info.charging_overall
+        let is_charging = self
+            .battery_info
+            .charging_overall
             .or(self.battery_info.charging_left)
             .or(self.battery_info.charging_right)
             .or(self.battery_info.charging_case)
             .unwrap_or(false);
         let was_charging = self.was_charging.replace(is_charging);
-        if was_charging != Some(is_charging) && is_charging && !self.was_earphone_active_or_default {
+        if was_charging != Some(is_charging) && is_charging && !self.was_earphone_active_or_default
+        {
             logger::info("Charging started while in standby - auto-unmuting audio");
             let (def_id, _) = get_default_render_device(&self.enumerator);
             if let Some(ref id) = def_id {
@@ -675,7 +720,9 @@ impl AudioAutoMuteMonitor {
 
         if self.battery_monitoring_enabled {
             let now = Instant::now();
-            if now.duration_since(self.last_battery_check_time).as_secs_f64()
+            if now
+                .duration_since(self.last_battery_check_time)
+                .as_secs_f64()
                 >= self.battery_check_interval_secs
             {
                 self.refresh_battery(false);
@@ -760,7 +807,9 @@ pub fn broad_mute(
     saved_states: &mut HashMap<String, SavedDeviceState>,
     safe_volume_cap: Option<u32>,
 ) -> windows::core::Result<()> {
-    let collection = unsafe { enumerator.EnumAudioEndpoints(eRender, windows::Win32::Media::Audio::DEVICE_STATE(1)) }?;
+    let collection = unsafe {
+        enumerator.EnumAudioEndpoints(eRender, windows::Win32::Media::Audio::DEVICE_STATE(1))
+    }?;
     let count = unsafe { collection.GetCount() }? as usize;
 
     let tracked_str = tracked_id.as_deref().unwrap_or("");
