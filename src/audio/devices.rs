@@ -1,5 +1,6 @@
 use crate::config::Config;
 use std::ptr;
+use windows::Win32::Foundation::PROPERTYKEY;
 use windows::Win32::Media::Audio::{
     DEVICE_STATE, Endpoints::IAudioEndpointVolume, IMMDevice, IMMDeviceEnumerator,
     MMDeviceEnumerator, eConsole, eRender,
@@ -278,16 +279,15 @@ pub struct RenderDeviceInfo {
 }
 
 fn read_device_friendly_name(device: &IMMDevice) -> Option<String> {
-    const PKEY_FRIENDLY_NAME: windows::Win32::UI::Shell::PropertiesSystem::PROPERTYKEY =
-        windows::Win32::UI::Shell::PropertiesSystem::PROPERTYKEY {
-            fmtid: GUID::from_values(
-                0xa45c254e,
-                0xdf1c,
-                0x4efd,
-                [0x80, 0x20, 0x67, 0xd1, 0x46, 0xa8, 0x50, 0xe0],
-            ),
-            pid: 14,
-        };
+    const PKEY_FRIENDLY_NAME: PROPERTYKEY = PROPERTYKEY {
+        fmtid: GUID::from_values(
+            0xa45c254e,
+            0xdf1c,
+            0x4efd,
+            [0x80, 0x20, 0x67, 0xd1, 0x46, 0xa8, 0x50, 0xe0],
+        ),
+        pid: 14,
+    };
     let store: IPropertyStore = unsafe { device.OpenPropertyStore(STGM_READ) }.ok()?;
     let mut prop = unsafe { store.GetValue(&PKEY_FRIENDLY_NAME) }.ok()?;
     let name = unsafe {

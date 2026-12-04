@@ -944,24 +944,51 @@ impl AudioAutoMuteMonitor {
     }
 
     pub fn rescan_devices(&mut self) {
-        let cfg = self.config.lock().unwrap();
-        self.target_earphone_name = cfg.earphone_device_name.clone();
-        self.target_earphone_id = cfg.earphone_device_id.clone();
-        drop(cfg);
+        let (target_name, target_id, configured_devices) = {
+            let cfg = self.config.lock().unwrap();
+            (
+                cfg.earphone_device_name.clone(),
+                cfg.earphone_device_id.clone(),
+                cfg.configured_devices.clone(),
+            )
+        };
+        self.target_earphone_name = target_name;
+        self.target_earphone_id = target_id;
 
-        let (id, name) = discover_tracked_earphone(
+        let (mut id, mut name) = discover_tracked_earphone(
             &self.enumerator,
             self.target_earphone_name.as_deref(),
             self.target_earphone_id.as_deref(),
         );
+
+        // Multi-device priority fallback: if primary isn't active, pick highest-priority active configured device
+        let primary_active = id
+            .as_deref()
+            .map(|dev_id| is_device_active(&self.enumerator, dev_id))
+            .unwrap_or(false);
+        if !primary_active && !configured_devices.is_empty() {
+            let mut sorted = configured_devices;
+            sorted.sort_by_key(|d| d.priority);
+            for dev in sorted.into_iter().filter(|d| d.enabled) {
+                if is_device_active(&self.enumerator, &dev.id) {
+                    id = Some(dev.id);
+                    name = Some(dev.alias.unwrap_or(dev.name));
+                    break;
+                }
+            }
+        }
+
         self.tracked_earphone_id = id;
         self.tracked_earphone_name = name;
         if let Some(ref dev_id) = self.tracked_earphone_id {
+            let prof = self.config.lock().unwrap().get_profile_for_device(dev_id);
+            self.current_profile = Some(prof);
             let active = is_device_active(&self.enumerator, dev_id);
             let (def_id, _) = get_default_render_device(&self.enumerator);
             let is_default = def_id.as_ref() == Some(dev_id);
             self.was_earphone_active_or_default = active || is_default;
         } else {
+            self.current_profile = None;
             self.was_earphone_active_or_default = false;
         }
         if self.battery_monitoring_enabled {
@@ -1090,16 +1117,13 @@ pub fn unregister_callbacks() {}
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::sync::Once;
     use std::time::Duration;
     use windows::Win32::System::Com::{COINIT_MULTITHREADED, CoInitializeEx};
 
-    static COM_INIT: Once = Once::new();
-
     fn make_test_monitor() -> Option<AudioAutoMuteMonitor> {
-        COM_INIT.call_once(|| unsafe {
+        unsafe {
             let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
-        });
+        }
         AudioAutoMuteMonitor::new(&Config::default()).ok()
     }
 

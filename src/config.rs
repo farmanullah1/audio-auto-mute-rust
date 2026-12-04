@@ -594,5 +594,57 @@ mod tests {
         assert!(parsed.minimize_to_tray);
         assert!(parsed.close_to_tray);
         assert!(parsed.auto_unmute_on_charging);
+        assert!(parsed.configured_devices.is_empty());
+    }
+
+    #[test]
+    fn test_migrate_legacy_single_device() {
+        let mut cfg = Config {
+            earphone_device_id: Some("dev-123".to_string()),
+            earphone_device_name: Some("My Buds".to_string()),
+            ..Default::default()
+        };
+        cfg.configured_devices.clear();
+
+        cfg.migrate_legacy_single_device();
+        assert_eq!(cfg.configured_devices.len(), 1);
+        assert_eq!(cfg.configured_devices[0].id, "dev-123");
+        assert_eq!(cfg.configured_devices[0].name, "My Buds");
+        assert!(cfg.configured_devices[0].enabled);
+
+        // Calling migration again does not duplicate
+        cfg.migrate_legacy_single_device();
+        assert_eq!(cfg.configured_devices.len(), 1);
+    }
+
+    #[test]
+    fn test_profile_crud_and_import_export() {
+        let mut cfg = Config::default();
+        let prof = DeviceProfile {
+            name: "Studio Buds".to_string(),
+            alias: Some("Work Buds".to_string()),
+            priority: 1,
+            low_battery_threshold: 25,
+            safe_volume_cap: Some(70),
+            ..Default::default()
+        };
+
+        cfg.upsert_profile("id-1".to_string(), prof);
+        assert_eq!(cfg.get_profile_for_device("ID-1").name, "Studio Buds");
+
+        let json = cfg.export_profile_json("id-1").unwrap();
+        let imported = cfg.import_profile_json("id-2".to_string(), &json).unwrap();
+        assert_eq!(imported.name, "Studio Buds");
+        assert_eq!(imported.alias.as_deref(), Some("Work Buds"));
+
+        // Invalid threshold rejected
+        let bad_json = json.replace("25", "150");
+        assert!(
+            cfg.import_profile_json("id-3".to_string(), &bad_json)
+                .is_err()
+        );
+
+        assert!(cfg.delete_profile("id-1"));
+        assert!(!cfg.delete_profile("id-1"));
     }
 }
