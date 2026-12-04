@@ -1,6 +1,6 @@
 [package]
 name = "audio-auto-mute-rust"
-version = "1.0.0"
+version = "3.0.0"
 edition = "2024"
 description = "Windows Audio Auto-Mute Guardian: Mutes speakers when wireless earphones disconnect."
 authors = ["Audio Guardian Contributors"]

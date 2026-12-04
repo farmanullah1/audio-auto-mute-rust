@@ -33,9 +33,9 @@ Windows application that automatically mutes your laptop speakers when your wire
 
 ### Download
 
-[Download v2.0.0 Installer](https://github.com/farmanullah1/audio-auto-mute-rust/releases/tag/v2.0.0)
+[Download v3.0.0 Installer](https://github.com/farmanullah1/audio-auto-mute-rust/releases/tag/v3.0.0)
 
-[Download v1.0.0 (Legacy)](https://github.com/farmanullah1/audio-auto-mute-rust/releases/tag/v1.0.0)
+[Download v2.0.0 (Legacy)](https://github.com/farmanullah1/audio-auto-mute-rust/releases/tag/v2.0.0)
 
 Just download `audio-auto-mute-rust.exe` and run it. No installation required.
 
@@ -142,5 +142,6 @@ MIT
 
 ## Releases
 
-- [v2.0.0 (Latest)](https://github.com/farmanullah1/audio-auto-mute-rust/releases/tag/v2.0.0)
+- [v3.0.0 (Latest)](https://github.com/farmanullah1/audio-auto-mute-rust/releases/tag/v3.0.0)
+- [v2.0.0 (Legacy)](https://github.com/farmanullah1/audio-auto-mute-rust/releases/tag/v2.0.0)
 - [v1.0.0 (Legacy)](https://github.com/farmanullah1/audio-auto-mute-rust/releases/tag/v1.0.0)
