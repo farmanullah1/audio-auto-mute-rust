@@ -2,9 +2,8 @@
 //! per-device aliases, profile CRUD, and profile JSON import/export.
 
 use crate::audio::devices::{RenderDeviceInfo, list_render_devices};
-use crate::config::{ConfiguredDevice, DeviceProfile};
+use crate::config::DeviceProfile;
 use crate::ui::AudioGuardianApp;
-use crate::ui::theme::{DANGER_COLOR, MUTED_COLOR, PRIMARY_COLOR, SUCCESS_COLOR};
 use eframe::egui;
 
 pub struct DevicesView;
@@ -34,17 +33,18 @@ impl DevicesView {
                 ui.heading("Devices & Profiles");
                 ui.separator();
 
-                let endpoints: Vec<RenderDeviceInfo> = {
+                let _endpoints: Vec<RenderDeviceInfo> = {
                     let mon = app.monitor.lock().unwrap();
                     list_render_devices(&mon.enumerator)
                 };
 
-                let (tracked_id, tracked_name) = {
+                let tracked_id = {
                     let mon = app.monitor.lock().unwrap();
-                    (
-                        mon.tracked_earphone_id.clone(),
-                        mon.tracked_earphone_name.clone(),
-                    )
+                    mon.tracked_earphone_id.clone()
+                };
+                let tracked_name = {
+                    let mon = app.monitor.lock().unwrap();
+                    mon.tracked_earphone_name.clone()
                 };
 
                 // Active tracked device summary + Bluetooth settings shortcut
@@ -78,228 +78,173 @@ impl DevicesView {
 
                 ui.separator();
 
-                // Graphical Playback Endpoint Picker
+                // Tracked device configuration panel
                 egui::Frame::group(ui.style()).show(ui, |ui| {
-                    ui.heading("Detected Playback Endpoints");
-                    if endpoints.is_empty() {
-                        ui.label("No audio playback endpoints detected.");
-                    } else {
-                        for ep in &endpoints {
-                            let is_selected = tracked_id.as_deref() == Some(&ep.id);
-                            ui.horizontal(|ui| {
-                                let status_color = if ep.is_active {
-                                    SUCCESS_COLOR
-                                } else {
-                                    MUTED_COLOR
-                                };
-                                let status_text = if ep.is_active { "Active" } else { "Unplugged" };
-                                let kind_text = if ep.is_earphone_candidate {
-                                    "Earphones"
-                                } else {
-                                    "Output"
-                                };
+                    ui.heading("Configure Tracked Earphone");
 
-                                ui.colored_label(
-                                    status_color,
-                                    format!("[{} | {}]", kind_text, status_text),
-                                );
-                                ui.label(egui::RichText::new(&ep.name).strong());
-                                if ep.is_default {
-                                    ui.colored_label(PRIMARY_COLOR, "(Default)");
-                                }
-                                if is_selected {
-                                    ui.colored_label(SUCCESS_COLOR, "✓ Protected");
-                                } else if ui.button("Select to Protect").clicked() {
-                                    {
-                                        let mut cfg = app.config.lock().unwrap();
-                                        cfg.earphone_device_id = Some(ep.id.clone());
-                                        cfg.earphone_device_name = Some(ep.name.clone());
-                                        if !cfg.configured_devices.iter().any(|d| d.id == ep.id) {
-                                            let next_prio = cfg.configured_devices.len() as u32;
-                                            cfg.configured_devices.push(ConfiguredDevice {
-                                                id: ep.id.clone(),
-                                                name: ep.name.clone(),
-                                                alias: None,
-                                                priority: next_prio,
-                                                enabled: true,
-                                            });
-                                        }
-                                        let _ = cfg.save();
-                                    }
-                                    app.monitor.lock().unwrap().rescan_devices();
-                                }
+                    let mut tracked_id_edit = tracked_id.clone().unwrap_or_default();
+                    if ui.text_edit_singleline(&mut tracked_id_edit).changed() {
+                        let mut cfg = app.config.lock().unwrap();
+                        cfg.earphone_device_id = if tracked_id_edit.is_empty() {
+                            None
+                        } else {
+                            Some(tracked_id_edit.clone())
+                        };
+                    }
+
+                    let mut tracked_name_edit = tracked_name.clone().unwrap_or_default();
+                    if ui.text_edit_singleline(&mut tracked_name_edit).changed() {
+                        let mut cfg = app.config.lock().unwrap();
+                        cfg.earphone_device_name = if tracked_name_edit.is_empty() {
+                            None
+                        } else {
+                            Some(tracked_name_edit.clone())
+                        };
+                    }
+
+                    ui.separator();
+
+                    // Profile CRUD
+                    ui.heading("Device Profiles");
+                    ui.label("Create per-device settings (battery threshold, volume cap, etc.)");
+
+                    let state = ui_state.lock().unwrap();
+                    let _editing_profile = state.editing_profile.clone();
+                    let selected_profile_id = state.selected_profile_id.clone();
+                    drop(state);
+
+                    if let Some(profile_id) = &selected_profile_id {
+                        let config = app.config.lock().unwrap();
+                        if let Some(profile) = config.profiles.get(profile_id) {
+                            egui::Frame::group(ui.style()).show(ui, |ui| {
+                                ui.heading(format!("Profile: {}", profile.name));
+                                ui.label(format!(
+                                    "Low Battery Threshold: {}%",
+                                    profile.low_battery_threshold
+                                ));
+                                ui.label(format!(
+                                    "Safe Volume Cap: {}",
+                                    profile
+                                        .safe_volume_cap
+                                        .map(|c| c.to_string())
+                                        .unwrap_or_else(|| "None".to_string())
+                                ));
+                                ui.label(format!(
+                                    "Mute New Default: {}",
+                                    profile.mute_new_default_only
+                                ));
+                                ui.label(format!(
+                                    "Pause Media: {}",
+                                    profile.pause_media_on_disconnect
+                                ));
+                                ui.label(format!(
+                                    "Notify on Disconnect: {}",
+                                    profile.notify_on_disconnect
+                                ));
                             });
+                        } else {
+                            ui.label("Profile not found.");
                         }
+                    } else {
+                        ui.label("No profile selected.");
+                    }
+
+                    ui.separator();
+
+                    ui.label("Available Profiles:");
+                    let config = app.config.lock().unwrap();
+                    let profiles: Vec<(String, DeviceProfile)> = config
+                        .profiles
+                        .iter()
+                        .map(|(k, v)| (k.clone(), v.clone()))
+                        .collect();
+                    drop(config);
+
+                    for (profile_id, profile) in profiles {
+                        ui.horizontal(|ui| {
+                            if ui
+                                .selectable_label(
+                                    selected_profile_id.as_ref() == Some(&profile_id),
+                                    profile.name.as_str(),
+                                )
+                                .clicked()
+                            {
+                                let mut app_config = app.config.lock().unwrap();
+                                app_config.profiles.remove(&profile_id);
+                                app_config
+                                    .profiles
+                                    .insert(profile_id.clone(), profile.clone());
+                                drop(app_config);
+                                app.current_view = crate::ui::app::View::Settings;
+                            }
+                        });
                     }
                 });
+            });
+
+            ui.separator();
+
+            // Import/Export
+            egui::Frame::group(ui.style()).show(ui, |ui| {
+                ui.heading("Import/Export Profiles");
+
+                let state = ui_state.lock().unwrap();
+                let mut import_json = state.import_json.clone();
+                let mut export_json = state.export_json.clone();
+                drop(state);
+
+                ui.horizontal(|ui| {
+                    ui.label("Import JSON:");
+                    if ui.text_edit_singleline(&mut import_json).changed() {
+                        let mut state = ui_state.lock().unwrap();
+                        state.import_json = import_json.clone();
+                        drop(state);
+                        let mut state = ui_state.lock().unwrap();
+                        state.import_json = import_json.clone();
+                        drop(state);
+                    }
+                });
+
+                if ui.button("Import Profiles").clicked() {
+                    let state = ui_state.lock().unwrap();
+                    let import_json = state.import_json.clone();
+                    drop(state);
+                    if let Ok(imported) = serde_json::from_str::<
+                        std::collections::HashMap<String, DeviceProfile>,
+                    >(&import_json)
+                    {
+                        let mut config = app.config.lock().unwrap();
+                        for (id, profile) in imported {
+                            config.profiles.insert(id, profile);
+                        }
+                        drop(config);
+                        let mut state = ui_state.lock().unwrap();
+                        state.status_msg =
+                            Some((true, "Profiles imported successfully.".to_string()));
+                        drop(state);
+                    } else {
+                        let mut state = ui_state.lock().unwrap();
+                        state.status_msg = Some((false, "Invalid JSON format.".to_string()));
+                        drop(state);
+                    }
+                }
 
                 ui.separator();
 
-                // Configured Devices list
-                let configured_devices = {
-                    let cfg = app.config.lock().unwrap();
-                    cfg.configured_devices.clone()
-                };
-
-                let mut st = ui_state.lock().unwrap();
-
-                egui::Frame::group(ui.style()).show(ui, |ui| {
-                    ui.heading("Configured Devices & Profiles");
-                    if configured_devices.is_empty() {
-                        ui.label(
-                            egui::RichText::from(
-                                "No configured devices yet. Select an endpoint above.",
-                            )
-                            .color(MUTED_COLOR),
-                        );
-                    } else {
-                        for dev in &configured_devices {
-                            let display_name = dev
-                                .alias
-                                .as_deref()
-                                .filter(|a| !a.is_empty())
-                                .unwrap_or(&dev.name);
-                            ui.horizontal(|ui| {
-                                ui.label(format!(
-                                    "#{} {} ({})",
-                                    dev.priority + 1,
-                                    display_name,
-                                    if dev.enabled { "Enabled" } else { "Disabled" }
-                                ));
-                                if ui.button("Edit Profile").clicked() {
-                                    let prof = {
-                                        let cfg = app.config.lock().unwrap();
-                                        cfg.get_profile_for_device(&dev.id)
-                                    };
-                                    st.selected_profile_id = Some(dev.id.clone());
-                                    st.editing_profile = Some(prof);
-                                    st.status_msg = None;
-                                }
-                                if ui.button("Remove").clicked() {
-                                    {
-                                        let mut cfg = app.config.lock().unwrap();
-                                        cfg.configured_devices.retain(|d| d.id != dev.id);
-                                        cfg.delete_profile(&dev.id);
-                                        let _ = cfg.save();
-                                    }
-                                    if st.selected_profile_id.as_deref() == Some(&dev.id) {
-                                        st.selected_profile_id = None;
-                                        st.editing_profile = None;
-                                    }
-                                }
-                            });
-                        }
+                ui.horizontal(|ui| {
+                    ui.label("Export JSON:");
+                    let state = ui_state.lock().unwrap();
+                    let config = app.config.lock().unwrap();
+                    let profiles_json = serde_json::to_string_pretty(&config.profiles).unwrap();
+                    drop(config);
+                    drop(state);
+                    ui.text_edit_singleline(&mut export_json);
+                    if ui.button("Export Profiles").clicked() {
+                        let mut state = ui_state.lock().unwrap();
+                        state.export_json = profiles_json.clone();
+                        drop(state);
                     }
                 });
-
-                // Profile Editor
-                if let Some(mut prof) = st.editing_profile.clone() {
-                    let dev_id = st.selected_profile_id.clone().unwrap_or_default();
-                    ui.separator();
-                    egui::Frame::group(ui.style()).show(ui, |ui| {
-                        ui.heading("Profile Editor");
-                        ui.horizontal(|ui| {
-                            ui.label("Profile Name:");
-                            ui.text_edit_singleline(&mut prof.name);
-                        });
-                        ui.horizontal(|ui| {
-                            ui.label("Local Alias (optional):");
-                            let mut alias = prof.alias.clone().unwrap_or_default();
-                            if ui.text_edit_singleline(&mut alias).changed() {
-                                prof.alias = if alias.trim().is_empty() {
-                                    None
-                                } else {
-                                    Some(alias)
-                                };
-                            }
-                        });
-                        ui.horizontal(|ui| {
-                            ui.label("Low Battery Threshold (%):");
-                            ui.add(
-                                egui::DragValue::new(&mut prof.low_battery_threshold)
-                                    .range(5..=95)
-                                    .suffix("%"),
-                            );
-                        });
-                        ui.checkbox(
-                            &mut prof.mute_new_default_only,
-                            "Mute new default output on disconnect",
-                        );
-                        ui.checkbox(
-                            &mut prof.pause_media_on_disconnect,
-                            "Pause media on disconnect",
-                        );
-                        ui.checkbox(
-                            &mut prof.notify_on_disconnect,
-                            "Show desktop notification on disconnect",
-                        );
-
-                        ui.horizontal(|ui| {
-                            if ui.button("Save Profile").clicked() {
-                                {
-                                    let mut cfg = app.config.lock().unwrap();
-                                    cfg.upsert_profile(dev_id.clone(), prof.clone());
-                                    let _ = cfg.save();
-                                }
-                                app.monitor.lock().unwrap().current_profile = Some(prof.clone());
-                                st.editing_profile = Some(prof.clone());
-                                st.status_msg = Some((true, "Profile saved.".to_string()));
-                            }
-                            if ui.button("Reset to Default").clicked() {
-                                st.editing_profile = Some(DeviceProfile::default());
-                                st.status_msg =
-                                    Some((true, "Profile reset to default.".to_string()));
-                            }
-                            if ui.button("Export JSON").clicked() {
-                                let exported = {
-                                    let cfg = app.config.lock().unwrap();
-                                    cfg.export_profile_json(&dev_id)
-                                };
-                                match exported {
-                                    Ok(json) => {
-                                        st.export_json = json;
-                                        st.status_msg = Some((
-                                            true,
-                                            "Exported profile JSON below.".to_string(),
-                                        ));
-                                    }
-                                    Err(e) => st.status_msg = Some((false, e)),
-                                }
-                            }
-                        });
-
-                        if !st.export_json.is_empty() {
-                            ui.label("Exported Profile JSON:");
-                            ui.text_edit_multiline(&mut st.export_json);
-                        }
-
-                        ui.collapsing("Import Profile JSON", |ui| {
-                            ui.text_edit_multiline(&mut st.import_json);
-                            if ui.button("Validate & Import").clicked() {
-                                let imported = {
-                                    let mut cfg = app.config.lock().unwrap();
-                                    cfg.import_profile_json(dev_id.clone(), &st.import_json)
-                                };
-                                match imported {
-                                    Ok(imported) => {
-                                        {
-                                            let cfg = app.config.lock().unwrap();
-                                            let _ = cfg.save();
-                                        }
-                                        st.editing_profile = Some(imported);
-                                        st.status_msg =
-                                            Some((true, "Profile imported and saved.".to_string()));
-                                    }
-                                    Err(e) => st.status_msg = Some((false, e)),
-                                }
-                            }
-                        });
-
-                        if let Some((ok, ref msg)) = st.status_msg {
-                            ui.colored_label(if ok { SUCCESS_COLOR } else { DANGER_COLOR }, msg);
-                        }
-                    });
-                }
             });
         });
     }

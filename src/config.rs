@@ -431,6 +431,88 @@ impl Config {
         self.upsert_profile(device_id, profile.clone());
         Ok(profile)
     }
+
+    pub fn export_backup_json(&self) -> Result<String, String> {
+        serde_json::to_string_pretty(self)
+            .map_err(|e| format!("Failed to serialize configuration backup: {}", e))
+    }
+
+    pub fn preview_config_import(&self, json: &str) -> Result<(Config, Vec<String>), String> {
+        let mut parsed: Config =
+            serde_json::from_str(json).map_err(|e| format!("Invalid config JSON: {}", e))?;
+        if parsed.low_battery_threshold > 100 {
+            return Err("low_battery_threshold must be between 0 and 100".to_string());
+        }
+        if parsed.battery_check_interval_secs <= 0.0 || parsed.poll_interval_secs <= 0.0 {
+            return Err("Intervals must be greater than 0".to_string());
+        }
+        if let Some(cap) = parsed.safe_volume_cap
+            && cap > 100
+        {
+            return Err("safe_volume_cap must be between 0 and 100".to_string());
+        }
+        if parsed.quiet_hours_enabled
+            && (!is_valid_time_format(&parsed.quiet_hours_start)
+                || !is_valid_time_format(&parsed.quiet_hours_end))
+        {
+            return Err("Quiet hours must be in valid HH:MM format".to_string());
+        }
+        parsed.migrate_legacy_single_device();
+
+        let mut changes = Vec::new();
+        if self.earphone_device_name != parsed.earphone_device_name {
+            changes.push(format!(
+                "Earphone name: {:?} -> {:?}",
+                self.earphone_device_name, parsed.earphone_device_name
+            ));
+        }
+        if self.mute_new_default_only != parsed.mute_new_default_only
+            || self.mute_all_non_earphone_outputs != parsed.mute_all_non_earphone_outputs
+        {
+            changes.push("Mute scope rules will change".to_string());
+        }
+        if self.restore_on_earphone_reconnect != parsed.restore_on_earphone_reconnect {
+            changes.push(format!(
+                "Restore on reconnect: {} -> {}",
+                self.restore_on_earphone_reconnect, parsed.restore_on_earphone_reconnect
+            ));
+        }
+        if self.low_battery_threshold != parsed.low_battery_threshold {
+            changes.push(format!(
+                "Low battery threshold: {}% -> {}%",
+                self.low_battery_threshold, parsed.low_battery_threshold
+            ));
+        }
+        if self.configured_devices.len() != parsed.configured_devices.len() {
+            changes.push(format!(
+                "Configured devices: {} -> {}",
+                self.configured_devices.len(),
+                parsed.configured_devices.len()
+            ));
+        }
+        if self.app_mute_processes != parsed.app_mute_processes {
+            changes.push(format!(
+                "App mute rules: {} -> {} processes",
+                self.app_mute_processes.len(),
+                parsed.app_mute_processes.len()
+            ));
+        }
+        if changes.is_empty() {
+            changes.push("No major preference differences detected.".to_string());
+        }
+
+        Ok((parsed, changes))
+    }
+
+    pub fn create_recovery_backup(&self) -> std::io::Result<PathBuf> {
+        let dir = Self::config_dir();
+        std::fs::create_dir_all(&dir)?;
+        let ts = chrono::Local::now().format("%Y%m%d_%H%M%S");
+        let backup_path = dir.join(format!("config.backup.{}.json", ts));
+        let json = serde_json::to_string_pretty(self).map_err(std::io::Error::other)?;
+        std::fs::write(&backup_path, json)?;
+        Ok(backup_path)
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -440,6 +522,11 @@ pub struct SavedDeviceState {
     pub previous_vol: f32,
     pub script_muted: bool,
     pub volume_reduced: bool,
+    /// Volume the app last set on this endpoint (when it capped volume). Used to
+    /// detect whether the user has since changed the volume, so a stale restore
+    /// does not overwrite a newer user choice.
+    #[serde(skip_serializing, skip_deserializing)]
+    pub capped_volume: Option<f32>,
     #[serde(skip_serializing, skip_deserializing)]
     pub state_changed_at: Option<Instant>,
 }
@@ -452,6 +539,7 @@ impl SavedDeviceState {
             previous_vol,
             script_muted: !previous_mute,
             volume_reduced: false,
+            capped_volume: None,
             state_changed_at: Some(Instant::now()),
         }
     }
@@ -646,5 +734,26 @@ mod tests {
 
         assert!(cfg.delete_profile("id-1"));
         assert!(!cfg.delete_profile("id-1"));
+    }
+
+    #[test]
+    fn test_config_backup_export_and_preview_import() {
+        let cfg = Config::default();
+        let json = cfg.export_backup_json().unwrap();
+
+        let mut modified = cfg.clone();
+        modified.low_battery_threshold = 35;
+        let mod_json = modified.export_backup_json().unwrap();
+
+        let (parsed, changes) = cfg.preview_config_import(&mod_json).unwrap();
+        assert_eq!(parsed.low_battery_threshold, 35);
+        assert!(changes.iter().any(|c| c.contains("Low battery threshold")));
+
+        // Invalid threshold should fail validation
+        let bad = json.replace(
+            "\"low_battery_threshold\": 20",
+            "\"low_battery_threshold\": 200",
+        );
+        assert!(cfg.preview_config_import(&bad).is_err());
     }
 }

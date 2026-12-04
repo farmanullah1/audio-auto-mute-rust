@@ -17,10 +17,17 @@ use windows::Win32::Media::Audio::{IMMDeviceEnumerator, eConsole, eRender};
 #[derive(Debug, Clone)]
 pub struct AudioEvent {
     pub timestamp: Instant,
+    pub wall_time: chrono::DateTime<chrono::Local>,
     pub event_type: AudioEventType,
     pub device_id: Option<String>,
     pub device_name: Option<String>,
     pub reason: String,
+}
+
+#[derive(Debug, Clone)]
+pub struct BatterySample {
+    pub timestamp: chrono::DateTime<chrono::Local>,
+    pub percent: f64,
 }
 
 #[derive(Debug, Clone)]
@@ -70,6 +77,7 @@ pub struct AudioAutoMuteMonitor {
     pub app_specific_mute_enabled: bool,
     pub app_mute_processes: Vec<String>,
     pub battery_history: Vec<(f64, f64)>,
+    pub battery_samples: std::collections::VecDeque<BatterySample>,
     pub history_start: Option<Instant>,
     pub last_disconnect_time: Option<Instant>,
     pub last_reconnect_time: Option<Instant>,
@@ -124,6 +132,7 @@ impl AudioAutoMuteMonitor {
             app_specific_mute_enabled: config.app_specific_mute_enabled,
             app_mute_processes: config.app_mute_processes.clone(),
             battery_history: Vec::new(),
+            battery_samples: std::collections::VecDeque::new(),
             history_start: None,
             last_disconnect_time: None,
             last_reconnect_time: None,
@@ -299,22 +308,32 @@ impl AudioAutoMuteMonitor {
 
                 self.check_low_battery_warnings(&self.battery_info.clone());
 
-                // Record battery history for graph
+                // Record battery history for graph only when a valid reading is available
                 let now = Instant::now();
                 let elapsed = self.history_start.unwrap_or(now).elapsed().as_secs_f64();
                 if self.history_start.is_none() {
                     self.history_start = Some(now);
                 }
-                let battery_val = self
+                if let Some(battery_val) = self
                     .battery_info
                     .overall
                     .or(self.battery_info.left)
                     .or(self.battery_info.right)
-                    .unwrap_or(0) as f64;
-                self.battery_history.push((elapsed, battery_val));
-                // Keep last 100 points
-                if self.battery_history.len() > 100 {
-                    self.battery_history.remove(0);
+                    .filter(|&v| v <= 100)
+                {
+                    let pct = battery_val as f64;
+                    self.battery_history.push((elapsed, pct));
+                    if self.battery_history.len() > 100 {
+                        self.battery_history.remove(0);
+                    }
+                    self.battery_samples.push_back(BatterySample {
+                        timestamp: chrono::Local::now(),
+                        percent: pct,
+                    });
+                    const MAX_BATTERY_SAMPLES: usize = 1000;
+                    while self.battery_samples.len() > MAX_BATTERY_SAMPLES {
+                        self.battery_samples.pop_front();
+                    }
                 }
 
                 self.battery_info.clone()
@@ -856,6 +875,7 @@ impl AudioAutoMuteMonitor {
         const MAX_EVENTS: usize = 500;
         self.events.push(AudioEvent {
             timestamp: Instant::now(),
+            wall_time: chrono::Local::now(),
             event_type,
             device_id,
             device_name,

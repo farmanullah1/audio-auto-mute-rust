@@ -5,10 +5,10 @@ pub mod mute;
 pub mod session_mute;
 
 pub use crate::config::SavedDeviceState;
-pub use callbacks::AudioAutoMuteMonitor;
 pub use callbacks::broad_mute;
 pub use callbacks::register_callbacks;
 pub use callbacks::unregister_callbacks;
+pub use callbacks::{AudioAutoMuteMonitor, AudioEvent, AudioEventType, BatterySample};
 pub use devices::AudioVolumeHandle;
 pub use devices::RenderDeviceInfo;
 pub use devices::discover_tracked_earphone;

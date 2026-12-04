@@ -3,6 +3,8 @@ name: CI
 on:
   push:
     branches: [master]
+    tags:
+      - 'v*'
   pull_request:
     branches: [master]
 
@@ -15,6 +17,8 @@ jobs:
 
       - name: Install Rust
         uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
 
       - name: Cache cargo registry
         uses: actions/cache@v4
@@ -36,6 +40,12 @@ jobs:
       - name: Build release
         run: cargo build --release
 
+      - name: Release smoke check
+        shell: pwsh
+        run: |
+          if (-not (Test-Path target/release/audio-auto-mute-rust.exe)) { throw "Missing release binary" }
+          ./target/release/audio-auto-mute-rust.exe --help | Out-Null
+
       - name: Upload release artifact
         uses: actions/upload-artifact@v4
         with:
@@ -46,12 +56,16 @@ jobs:
     needs: build
     runs-on: windows-latest
     if: startsWith(github.ref, 'refs/tags/v')
+    permissions:
+      contents: write
 
     steps:
       - uses: actions/checkout@v4
 
       - name: Install Rust
         uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
 
       - name: Cache cargo registry
         uses: actions/cache@v4
@@ -70,17 +84,35 @@ jobs:
       - name: Build release
         run: cargo build --release
 
-      - name: Generate SHA-256 checksum
+      - name: Build Windows Installer (Inno Setup)
+        shell: pwsh
         run: |
-          Get-FileHash -Algorithm SHA256 target/release/audio-auto-mute-rust.exe | Format-Table -AutoSize | Out-File checksum.txt
-          cat checksum.txt
+          $ver = "${{ github.ref_name }}".TrimStart('v')
+          $iscc = "C:\Program Files (x86)\Inno Setup 6\ISCC.exe"
+          if (-not (Test-Path $iscc)) { throw "Inno Setup 6 ISCC.exe not found" }
+          & $iscc "/DAppVersion=$ver" "installer\audio-guardian.iss"
 
-      - name: Create release
+      - name: Generate SHA-256 checksums
+        shell: pwsh
+        run: |
+          $ver = "${{ github.ref_name }}".TrimStart('v')
+          $exe = "target/release/audio-auto-mute-rust.exe"
+          $setup = "target/installer/AudioGuardianRust-Setup-v$ver.exe"
+          $h1 = (Get-FileHash -Algorithm SHA256 $exe).Hash.ToLower()
+          $h2 = (Get-FileHash -Algorithm SHA256 $setup).Hash.ToLower()
+          @(
+            "$h1  audio-auto-mute-rust.exe",
+            "$h2  AudioGuardianRust-Setup-v$ver.exe"
+          ) | Set-Content -Encoding UTF8 checksums.sha256
+          Get-Content checksums.sha256
+
+      - name: Create or update release
         uses: softprops/action-gh-release@v2
         with:
           files: |
             target/release/audio-auto-mute-rust.exe
-            checksum.txt
+            target/installer/AudioGuardianRust-Setup-*.exe
+            checksums.sha256
           generate_release_notes: true
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

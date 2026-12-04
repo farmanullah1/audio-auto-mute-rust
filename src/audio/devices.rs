@@ -14,6 +14,8 @@ const DEVICE_STATE_ACTIVE: u32 = 1;
 const DEVICE_STATE_UNPLUGGED: u32 = 8;
 
 // Real volume handle wrapping IAudioEndpointVolume COM interface
+use crate::audio::mute::VolumeControl;
+
 #[derive(Clone, Debug)]
 pub struct AudioVolumeHandle {
     pub device_id: String,
@@ -48,6 +50,24 @@ impl AudioVolumeHandle {
             Some(v) => unsafe { v.SetMasterVolumeLevelScalar(vol, ptr::null()) },
             None => Ok(()),
         }
+    }
+}
+
+impl VolumeControl for AudioVolumeHandle {
+    fn device_id(&self) -> &str {
+        &self.device_id
+    }
+    fn get_mute(&self) -> Result<bool> {
+        self.GetMute()
+    }
+    fn set_mute(&self, mute: bool) -> Result<()> {
+        self.SetMute(mute)
+    }
+    fn get_scalar(&self) -> Result<f32> {
+        self.GetMasterVolumeLevelScalar()
+    }
+    fn set_scalar(&self, vol: f32) -> Result<()> {
+        self.SetMasterVolumeLevelScalar(vol)
     }
 }
 
@@ -103,6 +123,66 @@ pub fn get_friendly_name(_enumerator: &IMMDeviceEnumerator, device_id: &str) -> 
         return "Unknown Device".to_string();
     }
     device_id.to_string()
+}
+
+/// A hardware-independent trait for audio endpoint operations used in tests.
+pub struct RealEndpointProvider;
+
+impl EndpointProvider for RealEndpointProvider {
+    fn default_render_device(&self, enumerator: &IMMDeviceEnumerator) -> Option<(String, String)> {
+        let (id, name) = get_default_render_device(enumerator);
+        match (id, name) {
+            (Some(id), Some(name)) => Some((id, name)),
+            _ => None,
+        }
+    }
+
+    fn device_active(&self, enumerator: &IMMDeviceEnumerator, device_id: &str) -> bool {
+        is_device_active(enumerator, device_id)
+    }
+
+    fn endpoint_volume(
+        &self,
+        enumerator: &IMMDeviceEnumerator,
+        device_id: &str,
+    ) -> Option<AudioVolumeHandle> {
+        get_endpoint_volume(enumerator, device_id)
+    }
+
+    fn enumerate_playback_endpoints(&self, enumerator: &IMMDeviceEnumerator) -> Vec<String> {
+        let collection = match unsafe {
+            enumerator.EnumAudioEndpoints(
+                eRender,
+                windows::Win32::Media::Audio::DEVICE_STATE(0x0000000F),
+            )
+        } {
+            Ok(c) => c,
+            Err(_) => return Vec::new(),
+        };
+        let count = match unsafe { collection.GetCount() } {
+            Ok(c) => c as usize,
+            Err(_) => return Vec::new(),
+        };
+        let mut ids = Vec::new();
+        for idx in 0..count {
+            if let Ok(imm) = unsafe { collection.Item(idx as u32) }
+                && let Ok(id_pwstr) = unsafe { imm.GetId() }
+                && let Some(id) = pwstr_to_string(id_pwstr)
+                && !id.is_empty()
+            {
+                ids.push(id);
+            }
+        }
+        ids
+    }
+
+    fn set_default_render_device(
+        &mut self,
+        _enumerator: &IMMDeviceEnumerator,
+        _device_id: &str,
+    ) -> windows::core::Result<()> {
+        Err(windows::core::Error::from_win32())
+    }
 }
 
 pub fn get_device_state(enumerator: &IMMDeviceEnumerator, device_id: &str) -> Option<u32> {
@@ -266,6 +346,25 @@ pub fn discover_tracked_earphone(
     }
 
     (None, None)
+}
+
+/// A hardware-independent provider for audio endpoint operations.
+/// Tests use a fake impl so core mute/restore and state transitions can be
+/// verified without real Windows COM devices.
+pub trait EndpointProvider {
+    fn default_render_device(&self, enumerator: &IMMDeviceEnumerator) -> Option<(String, String)>;
+    fn device_active(&self, enumerator: &IMMDeviceEnumerator, device_id: &str) -> bool;
+    fn endpoint_volume(
+        &self,
+        enumerator: &IMMDeviceEnumerator,
+        device_id: &str,
+    ) -> Option<AudioVolumeHandle>;
+    fn enumerate_playback_endpoints(&self, enumerator: &IMMDeviceEnumerator) -> Vec<String>;
+    fn set_default_render_device(
+        &mut self,
+        enumerator: &IMMDeviceEnumerator,
+        device_id: &str,
+    ) -> windows::core::Result<()>;
 }
 
 #[derive(Debug, Clone)]

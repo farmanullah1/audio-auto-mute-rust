@@ -2,7 +2,7 @@
 name = "audio-auto-mute-rust"
 version = "3.0.0"
 edition = "2024"
-description = "Windows Audio Auto-Mute Guardian: Mutes speakers when wireless earphones disconnect."
+description = "Windows Audio Guardian: Safely mutes speakers when Bluetooth earphones disconnect, with live battery monitoring, system tray, per-device profiles, and app-specific mute."
 authors = ["Audio Guardian Contributors"]
 license = "MIT"
 repository = "https://github.com/farmanullah1/audio-auto-mute-rust.git"
