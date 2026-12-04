@@ -3,7 +3,6 @@ use crate::cli::Cli;
 use crate::config::Config;
 use crate::ui::sidebar::Sidebar;
 use crate::ui::theme::apply_theme;
-use crate::ui::tray::TrayManager;
 use crate::ui::views::{
     AppAudioView, AutomationView, DashboardView, DevicesView, HelpAboutView,
     HistoryView, SettingsView, SetupWizard,
@@ -59,6 +58,20 @@ impl AudioGuardianApp {
             last_update: Instant::now(),
             hotkey_pending: false,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_audio_guardian_app_default_construction() {
+        let config = Arc::new(Mutex::new(Config::default()));
+        let monitor = Arc::new(Mutex::new(AudioAutoMuteMonitor::default()));
+        let cli = Cli::parse_from(vec![]);
+        let cc = eframe::CreationContext::default();
+        let _app = AudioGuardianApp::new(&cc, config.clone(), monitor.clone(), cli.clone());
     }
 }
 

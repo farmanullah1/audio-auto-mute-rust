@@ -90,10 +90,6 @@ fn run_gui(config: Config, cli: Cli) {
 
     monitor.lock().unwrap().initialize_state();
 
-    // Start system tray
-    let mut tray_manager = TrayManager::new(Arc::clone(&config));
-    tray_manager.spawn();
-
     // Start global hotkey polling (Ctrl+Alt+M)
     let _hotkey_handle = start_hotkey_polling();
 
@@ -108,6 +104,8 @@ fn run_gui(config: Config, cli: Cli) {
     let config_clone = Arc::clone(&config);
     let monitor_clone = Arc::clone(&monitor);
     let cli_clone = cli;
+            let mut tray_manager = TrayManager::new(monitor_clone);
+    _tray_manager.spawn();
 
     let _ = eframe::run_native(
         "Audio Guardian Rust",

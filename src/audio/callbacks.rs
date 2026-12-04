@@ -113,7 +113,6 @@ impl AudioAutoMuteMonitor {
             saved_device_states: HashMap::new(),
             battery_info: EarphoneBatteryInfo::default(),
             events: Vec::new(),
-            events: Vec::new(),
             last_battery_check_time: Instant::now(),
             warned_low_battery: HashMap::new(),
             was_charging: None,
@@ -197,6 +196,10 @@ impl AudioAutoMuteMonitor {
                     if last_warned.is_none() || *v < *last_warned.unwrap() - 5 {
                         logger::warn(&format!("WARNING: {} battery is low: {}%", label, v));
                         self.warned_low_battery.insert(label.to_string(), *v);
+                        show_desktop_notification(
+                            "Audio Guardian - Low Battery",
+                            &format!("{} battery is at {}%", label, v),
+                        );
                     }
                 } else {
                     if let Some(last) = self.warned_low_battery.get(*label)
