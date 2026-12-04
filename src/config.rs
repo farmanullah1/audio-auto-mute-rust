@@ -57,6 +57,20 @@ pub struct Config {
     pub close_to_tray: bool,
     #[serde(default = "default_true")]
     pub auto_unmute_on_charging: bool,
+    #[serde(default)]
+    pub configured_devices: Vec<ConfiguredDevice>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct ConfiguredDevice {
+    pub id: String,
+    pub name: String,
+    #[serde(default)]
+    pub alias: Option<String>,
+    #[serde(default)]
+    pub priority: u32,
+    #[serde(default = "default_true")]
+    pub enabled: bool,
 }
 
 fn default_true() -> bool {
@@ -66,6 +80,10 @@ fn default_true() -> bool {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct DeviceProfile {
     pub name: String,
+    #[serde(default)]
+    pub alias: Option<String>,
+    #[serde(default)]
+    pub priority: u32,
     pub low_battery_threshold: u32,
     pub safe_volume_cap: Option<u32>,
     pub mute_new_default_only: bool,
@@ -77,6 +95,8 @@ impl Default for DeviceProfile {
     fn default() -> Self {
         Self {
             name: "Default".to_string(),
+            alias: None,
+            priority: 0,
             low_battery_threshold: 20,
             safe_volume_cap: None,
             mute_new_default_only: true,
@@ -117,6 +137,7 @@ impl Default for Config {
             minimize_to_tray: true,
             close_to_tray: true,
             auto_unmute_on_charging: true,
+            configured_devices: Vec::new(),
         }
     }
 }
@@ -151,6 +172,7 @@ impl Config {
             Self::default()
         };
         cfg.validate();
+        cfg.migrate_legacy_single_device();
         cfg
     }
 
@@ -323,8 +345,91 @@ impl Config {
         Ok(())
     }
 
+    pub fn migrate_legacy_single_device(&mut self) {
+        if self.configured_devices.is_empty()
+            && let Some(ref id) = self.earphone_device_id
+            && !id.is_empty()
+        {
+            let name = self
+                .earphone_device_name
+                .clone()
+                .unwrap_or_else(|| "Wireless Earphones".to_string());
+            let alias = self.profiles.get(id).and_then(|p| p.alias.clone());
+            self.configured_devices.push(ConfiguredDevice {
+                id: id.clone(),
+                name,
+                alias,
+                priority: 0,
+                enabled: true,
+            });
+        }
+    }
+
     pub fn get_profile_for_device(&self, device_id: &str) -> DeviceProfile {
-        self.profiles.get(device_id).cloned().unwrap_or_default()
+        if let Some(p) = self.profiles.get(device_id) {
+            return p.clone();
+        }
+        let lower = device_id.to_lowercase();
+        let mut matches: Vec<(&String, &DeviceProfile)> = self
+            .profiles
+            .iter()
+            .filter(|(k, _)| k.to_lowercase() == lower)
+            .collect();
+        matches.sort_by(|a, b| a.0.cmp(b.0));
+        matches
+            .into_iter()
+            .next()
+            .map(|(_, p)| p.clone())
+            .unwrap_or_default()
+    }
+
+    pub fn upsert_profile(&mut self, device_id: String, mut profile: DeviceProfile) {
+        profile.low_battery_threshold = profile.low_battery_threshold.min(100);
+        if let Some(cap) = profile.safe_volume_cap {
+            profile.safe_volume_cap = Some(cap.min(100));
+        }
+        if let Some(dev) = self
+            .configured_devices
+            .iter_mut()
+            .find(|d| d.id == device_id)
+        {
+            dev.alias = profile.alias.clone();
+            dev.priority = profile.priority;
+        }
+        self.profiles.insert(device_id, profile);
+    }
+
+    pub fn delete_profile(&mut self, device_id: &str) -> bool {
+        self.profiles.remove(device_id).is_some()
+    }
+
+    pub fn export_profile_json(&self, device_id: &str) -> Result<String, String> {
+        let profile = self.get_profile_for_device(device_id);
+        serde_json::to_string_pretty(&profile)
+            .map_err(|e| format!("Failed to serialize profile: {}", e))
+    }
+
+    pub fn import_profile_json(
+        &mut self,
+        device_id: String,
+        json: &str,
+    ) -> Result<DeviceProfile, String> {
+        let mut profile: DeviceProfile =
+            serde_json::from_str(json).map_err(|e| format!("Invalid profile JSON: {}", e))?;
+        if profile.name.trim().is_empty() {
+            return Err("Profile name cannot be empty".to_string());
+        }
+        if profile.low_battery_threshold > 100 {
+            return Err("low_battery_threshold must be between 0 and 100".to_string());
+        }
+        if let Some(cap) = profile.safe_volume_cap
+            && cap > 100
+        {
+            return Err("safe_volume_cap must be between 0 and 100".to_string());
+        }
+        profile.name = profile.name.trim().to_string();
+        self.upsert_profile(device_id, profile.clone());
+        Ok(profile)
     }
 }
 
@@ -441,6 +546,8 @@ mod tests {
 
         let custom = DeviceProfile {
             name: "Custom Earphones".to_string(),
+            alias: None,
+            priority: 0,
             low_battery_threshold: 30,
             safe_volume_cap: Some(50),
             mute_new_default_only: false,

@@ -231,3 +231,60 @@ pub fn are_processes_muted(
 
     Ok(false)
 }
+
+#[derive(Debug, Clone)]
+pub struct AudioSessionInfo {
+    pub pid: u32,
+    pub process_name: String,
+    pub is_muted: bool,
+    pub volume: f32,
+}
+
+/// Enumerate active audio sessions on the default render endpoint.
+pub fn list_audio_sessions(enumerator: &IMMDeviceEnumerator) -> Result<Vec<AudioSessionInfo>> {
+    let device = unsafe { enumerator.GetDefaultAudioEndpoint(eRender, eConsole)? };
+    let session_manager2: IAudioSessionManager2 =
+        unsafe { device.Activate::<IAudioSessionManager2>(CLSCTX_ALL, None)? };
+    let session_enum: IAudioSessionEnumerator = unsafe { session_manager2.GetSessionEnumerator()? };
+    let count = unsafe { session_enum.GetCount()? };
+
+    let mut sessions = Vec::new();
+    for i in 0..count {
+        let Ok(session_control) = (unsafe { session_enum.GetSession(i) }) else {
+            continue;
+        };
+        let Ok(session_control2) = session_control.cast::<IAudioSessionControl2>() else {
+            continue;
+        };
+        let Ok(pid) = (unsafe { session_control2.GetProcessId() }) else {
+            continue;
+        };
+        if pid == 0 {
+            continue;
+        }
+        let Some(process_name) = get_process_name(pid) else {
+            continue;
+        };
+        let Ok(session_id) = (unsafe { session_control2.GetSessionIdentifier() }) else {
+            continue;
+        };
+        let Ok(simple_volume) = (unsafe {
+            session_manager2.GetSimpleAudioVolume(Some(session_id.0 as *const GUID), 0)
+        }) else {
+            continue;
+        };
+        let is_muted = unsafe { simple_volume.GetMute() }
+            .map(|m| m.as_bool())
+            .unwrap_or(false);
+        let volume = unsafe { simple_volume.GetMasterVolume() }.unwrap_or(1.0);
+
+        sessions.push(AudioSessionInfo {
+            pid,
+            process_name,
+            is_muted,
+            volume,
+        });
+    }
+
+    Ok(sessions)
+}

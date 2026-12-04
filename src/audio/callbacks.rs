@@ -1090,8 +1090,8 @@ pub fn unregister_callbacks() {}
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::time::Duration;
     use std::sync::Once;
+    use std::time::Duration;
     use windows::Win32::System::Com::{COINIT_MULTITHREADED, CoInitializeEx};
 
     static COM_INIT: Once = Once::new();

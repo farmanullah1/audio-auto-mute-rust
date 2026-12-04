@@ -1,10 +1,13 @@
 use crate::config::Config;
 use std::ptr;
 use windows::Win32::Media::Audio::{
-    Endpoints::IAudioEndpointVolume, IMMDeviceEnumerator, MMDeviceEnumerator, eConsole, eRender,
+    DEVICE_STATE, Endpoints::IAudioEndpointVolume, IMMDevice, IMMDeviceEnumerator,
+    MMDeviceEnumerator, eConsole, eRender,
 };
-use windows::Win32::System::Com::{CLSCTX_ALL, CoCreateInstance, CoTaskMemFree};
-use windows::core::{PWSTR, Result};
+use windows::Win32::System::Com::StructuredStorage::PropVariantClear;
+use windows::Win32::System::Com::{CLSCTX_ALL, CoCreateInstance, CoTaskMemFree, STGM_READ};
+use windows::Win32::UI::Shell::PropertiesSystem::IPropertyStore;
+use windows::core::{GUID, PWSTR, Result};
 
 const DEVICE_STATE_ACTIVE: u32 = 1;
 const DEVICE_STATE_UNPLUGGED: u32 = 8;
@@ -262,6 +265,84 @@ pub fn discover_tracked_earphone(
     }
 
     (None, None)
+}
+
+#[derive(Debug, Clone)]
+pub struct RenderDeviceInfo {
+    pub id: String,
+    pub name: String,
+    pub state: u32,
+    pub is_active: bool,
+    pub is_default: bool,
+    pub is_earphone_candidate: bool,
+}
+
+fn read_device_friendly_name(device: &IMMDevice) -> Option<String> {
+    const PKEY_FRIENDLY_NAME: windows::Win32::UI::Shell::PropertiesSystem::PROPERTYKEY =
+        windows::Win32::UI::Shell::PropertiesSystem::PROPERTYKEY {
+            fmtid: GUID::from_values(
+                0xa45c254e,
+                0xdf1c,
+                0x4efd,
+                [0x80, 0x20, 0x67, 0xd1, 0x46, 0xa8, 0x50, 0xe0],
+            ),
+            pid: 14,
+        };
+    let store: IPropertyStore = unsafe { device.OpenPropertyStore(STGM_READ) }.ok()?;
+    let mut prop = unsafe { store.GetValue(&PKEY_FRIENDLY_NAME) }.ok()?;
+    let name = unsafe {
+        let pwsz = prop.Anonymous.Anonymous.Anonymous.pwszVal;
+        if !pwsz.is_null() {
+            pwsz.to_string().ok()
+        } else {
+            None
+        }
+    };
+    unsafe {
+        let _ = PropVariantClear(&mut prop);
+    }
+    name
+}
+
+pub fn list_render_devices(enumerator: &IMMDeviceEnumerator) -> Vec<RenderDeviceInfo> {
+    let (default_id, _) = get_default_render_device(enumerator);
+    let collection =
+        match unsafe { enumerator.EnumAudioEndpoints(eRender, DEVICE_STATE(0x0000000F)) } {
+            Ok(c) => c,
+            Err(_) => return Vec::new(),
+        };
+    let count = match unsafe { collection.GetCount() } {
+        Ok(c) => c as usize,
+        Err(_) => return Vec::new(),
+    };
+
+    let mut devices = Vec::with_capacity(count);
+    for i in 0..count {
+        let Ok(imm) = (unsafe { collection.Item(i as u32) }) else {
+            continue;
+        };
+        let Ok(id_pwstr) = (unsafe { imm.GetId() }) else {
+            continue;
+        };
+        let Some(id) = pwstr_to_string(id_pwstr) else {
+            continue;
+        };
+        let state = unsafe { imm.GetState() }.map(|s| s.0).unwrap_or(0);
+        let name = read_device_friendly_name(&imm).unwrap_or_else(|| id.clone());
+        let name_lower = name.to_lowercase();
+        let is_earphone_candidate = Config::earphone_keywords()
+            .iter()
+            .any(|kw| name_lower.contains(kw));
+        devices.push(RenderDeviceInfo {
+            is_default: default_id.as_deref() == Some(&id),
+            is_active: state == DEVICE_STATE_ACTIVE,
+            id,
+            name,
+            state,
+            is_earphone_candidate,
+        });
+    }
+    devices
 }
 
 pub fn print_devices_summary(enumerator: &IMMDeviceEnumerator) {

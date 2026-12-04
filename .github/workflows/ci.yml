@@ -24,8 +24,11 @@ jobs:
             ~/.cargo/git
           key: ${{ runner.os }}-cargo-${{ hashFiles('**/Cargo.lock') }}
 
-      - name: Run cargo check
-        run: cargo check
+      - name: Run cargo fmt --check
+        run: cargo fmt --check
+
+      - name: Run cargo clippy
+        run: cargo clippy --all-targets --all-features -- -D warnings
 
       - name: Run cargo test
         run: cargo test
@@ -58,13 +61,26 @@ jobs:
             ~/.cargo/git
           key: ${{ runner.os }}-cargo-${{ hashFiles('**/Cargo.lock') }}
 
+      - name: Run quality gates
+        run: |
+          cargo fmt --check
+          cargo clippy --all-targets --all-features -- -D warnings
+          cargo test
+
       - name: Build release
         run: cargo build --release
+
+      - name: Generate SHA-256 checksum
+        run: |
+          Get-FileHash -Algorithm SHA256 target/release/audio-auto-mute-rust.exe | Format-Table -AutoSize | Out-File checksum.txt
+          cat checksum.txt
 
       - name: Create release
         uses: softprops/action-gh-release@v2
         with:
-          files: target/release/audio-auto-mute-rust.exe
+          files: |
+            target/release/audio-auto-mute-rust.exe
+            checksum.txt
           generate_release_notes: true
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
