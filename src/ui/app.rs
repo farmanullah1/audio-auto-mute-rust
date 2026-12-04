@@ -5,7 +5,7 @@ use crate::ui::sidebar::Sidebar;
 use crate::ui::theme::apply_theme;
 use crate::ui::views::{
     AppAudioView, AutomationView, DashboardView, DevicesView, HelpAboutView,
-    HistoryView, SettingsView,
+    HistoryView, SettingsView, SetupWizard,
 };
 use eframe::egui;
 use std::sync::{Arc, Mutex};
@@ -20,6 +20,7 @@ pub enum View {
     History,
     Settings,
     HelpAbout,
+    SetupWizard,
 }
 
 pub struct AudioGuardianApp {
@@ -46,10 +47,14 @@ impl AudioGuardianApp {
         apply_theme(&cc.egui_ctx, &theme);
 
         Self {
-            config,
+            config: config.clone(),
             monitor,
             cli,
-            current_view: View::Dashboard,
+            current_view: if config.lock().unwrap().earphone_device_id.is_some() {
+                View::Dashboard
+            } else {
+                View::SetupWizard
+            },
             last_update: Instant::now(),
             hotkey_pending: false,
         }
@@ -101,6 +106,9 @@ impl eframe::App for AudioGuardianApp {
                 }
                 View::HelpAbout => {
                     HelpAboutView::show(self, ctx);
+                }
+                View::SetupWizard => {
+                    SetupWizard::show(self, ctx);
                 }
             }
         });

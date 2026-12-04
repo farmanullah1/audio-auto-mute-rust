@@ -15,5 +15,5 @@ pub use theme::{
 pub use tray::spawn_tray;
 pub use views::{
     AppAudioView, AutomationView, DashboardView, DevicesView, HelpAboutView,
-    HistoryView, SettingsView,
+    HistoryView, SettingsView, SetupWizard,
 };
