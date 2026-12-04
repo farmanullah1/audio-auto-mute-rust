@@ -51,6 +51,16 @@ pub struct Config {
     pub profiles: HashMap<String, DeviceProfile>,
     pub app_specific_mute_enabled: bool,
     pub app_mute_processes: Vec<String>,
+    #[serde(default = "default_true")]
+    pub minimize_to_tray: bool,
+    #[serde(default = "default_true")]
+    pub close_to_tray: bool,
+    #[serde(default = "default_true")]
+    pub auto_unmute_on_charging: bool,
+}
+
+fn default_true() -> bool {
+    true
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -104,6 +114,9 @@ impl Default for Config {
             profiles: HashMap::new(),
             app_specific_mute_enabled: false,
             app_mute_processes: Vec::new(),
+            minimize_to_tray: true,
+            close_to_tray: true,
+            auto_unmute_on_charging: true,
         }
     }
 }
@@ -339,7 +352,7 @@ impl SavedDeviceState {
     }
 }
 
-fn is_valid_time_format(s: &str) -> bool {
+pub fn is_valid_time_format(s: &str) -> bool {
     let parts: Vec<&str> = s.split(':').collect();
     if parts.len() != 2 {
         return false;
@@ -460,5 +473,19 @@ mod tests {
         let _ = crate::config::is_quiet_hours("09:00", "17:00");
         let _ = crate::config::is_quiet_hours("00:00", "00:00");
         let _ = crate::config::is_quiet_hours("23:59", "23:59");
+    }
+
+    #[test]
+    fn test_legacy_config_deserialization_defaults_new_fields() {
+        let mut val = serde_json::to_value(Config::default()).unwrap();
+        let obj = val.as_object_mut().unwrap();
+        obj.remove("minimize_to_tray");
+        obj.remove("close_to_tray");
+        obj.remove("auto_unmute_on_charging");
+
+        let parsed: Config = serde_json::from_value(val).unwrap();
+        assert!(parsed.minimize_to_tray);
+        assert!(parsed.close_to_tray);
+        assert!(parsed.auto_unmute_on_charging);
     }
 }

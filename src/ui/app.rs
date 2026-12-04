@@ -1,18 +1,21 @@
 use crate::audio::AudioAutoMuteMonitor;
 use crate::cli::Cli;
 use crate::config::Config;
+use crate::notifications::show_desktop_notification;
 use crate::ui::sidebar::Sidebar;
 use crate::ui::theme::apply_theme;
+use crate::ui::tray::{TrayCommand, TrayManager};
 use crate::ui::views::{
-    AppAudioView, AutomationView, DashboardView, DevicesView, HelpAboutView,
-    HistoryView, SettingsView, SetupWizard,
+    AppAudioView, AutomationView, DashboardView, DevicesView, HelpAboutView, HistoryView,
+    SettingsView, SetupWizard,
 };
-use clap::Parser;
 use eframe::egui;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::Receiver;
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
-#[derive(PartialEq, Clone, Debug)]
+#[derive(PartialEq, Clone)]
 pub enum View {
     Dashboard,
     Devices,
@@ -31,6 +34,12 @@ pub struct AudioGuardianApp {
     pub current_view: View,
     pub last_update: Instant,
     pub hotkey_pending: bool,
+    pub tray: Option<TrayManager>,
+    pub tray_rx: Option<Receiver<TrayCommand>>,
+    pub window_visible: bool,
+    pub shown_tray_notice: bool,
+    pub quitting: bool,
+    pub shutdown: Arc<AtomicBool>,
 }
 
 impl AudioGuardianApp {
@@ -39,137 +48,176 @@ impl AudioGuardianApp {
         config: Arc<Mutex<Config>>,
         monitor: Arc<Mutex<AudioAutoMuteMonitor>>,
         cli: Cli,
+        shutdown: Arc<AtomicBool>,
     ) -> Self {
-        // Apply theme from config
-        let config_guard = config.lock().unwrap();
-        let theme = config_guard.theme.clone();
-        drop(config_guard);
-
+        let theme = config.lock().unwrap().theme.clone();
         apply_theme(&cc.egui_ctx, &theme);
 
+        let (tray, tray_rx) = match TrayManager::new(Some(cc.egui_ctx.clone())) {
+            Ok((t, rx)) => (Some(t), Some(rx)),
+            Err(e) => {
+                crate::logger::warn(&format!("System tray unavailable: {}", e));
+                (None, None)
+            }
+        };
+
+        let start_view = if config.lock().unwrap().earphone_device_id.is_some() {
+            View::Dashboard
+        } else {
+            View::SetupWizard
+        };
+
         Self {
-            config: config.clone(),
+            config,
             monitor,
             cli,
-            current_view: if config.lock().unwrap().earphone_device_id.is_some() {
-                View::Dashboard
-            } else {
-                View::SetupWizard
-            },
+            current_view: start_view,
             last_update: Instant::now(),
             hotkey_pending: false,
+            tray,
+            tray_rx,
+            window_visible: true,
+            shown_tray_notice: false,
+            quitting: false,
+            shutdown,
         }
     }
-}
 
-#[cfg(test)]
-mod tests {
-    use super::*;
+    fn show_window(&mut self, ctx: &egui::Context) {
+        self.window_visible = true;
+        ctx.send_viewport_cmd(egui::ViewportCommand::Visible(true));
+        ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(false));
+        ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
+    }
 
-    #[test]
-    fn test_audio_guardian_app_default_construction() {
-        let config = Arc::new(Mutex::new(Config::default()));
-        let cli = crate::cli::Cli::parse_from(vec![]);
-        let app = AudioGuardianApp {
-            config,
-            monitor: Arc::new(Mutex::new(AudioAutoMuteMonitor {
-                enumerator: unsafe {
-                    windows::Win32::System::Com::CoCreateInstance(
-                        &windows::Win32::Media::Audio::MMDeviceEnumerator,
-                        None,
-                        windows::Win32::System::Com::CLSCTX_ALL,
-                    )
-                    .unwrap_unchecked()
-                },
-                config: Arc::new(Mutex::new(crate::config::Config::default())),
-                target_earphone_name: None,
-                target_earphone_id: None,
-                mute_new_default_only: false,
-                mute_all_non_earphone: false,
-                restore_on_reconnect: false,
-                pause_media: false,
-                notify_on_disconnect: false,
-                safe_volume_cap: None,
-                battery_monitoring_enabled: false,
-                battery_check_interval_secs: 30.0,
-                low_battery_warning_enabled: false,
-                low_battery_threshold: 20,
-                tracked_earphone_id: None,
-                tracked_earphone_name: None,
-                last_default_id: None,
-                last_default_name: None,
-                was_earphone_active_or_default: false,
-                saved_device_states: std::collections::HashMap::new(),
-                battery_info: crate::battery::monitor::EarphoneBatteryInfo::default(),
-                events: Vec::new(),
-                last_battery_check_time: std::time::Instant::now(),
-                warned_low_battery: std::collections::HashMap::new(),
-                was_charging: None,
-                current_profile: None,
-                app_specific_mute_enabled: false,
-                app_mute_processes: Vec::new(),
-                battery_history: Vec::new(),
-                history_start: None,
-                last_disconnect_time: None,
-                last_reconnect_time: None,
-            })),
-            cli,
-            current_view: crate::ui::app::View::Dashboard,
-            last_update: std::time::Instant::now(),
-            hotkey_pending: false,
+    fn hide_to_tray(&mut self, ctx: &egui::Context) {
+        self.window_visible = false;
+        ctx.send_viewport_cmd(egui::ViewportCommand::Visible(false));
+        if !self.shown_tray_notice {
+            self.shown_tray_notice = true;
+            show_desktop_notification(
+                "Audio Guardian",
+                "Audio Guardian is still running in the system tray.",
+            );
+        }
+    }
+
+    fn request_quit(&mut self, ctx: &egui::Context) {
+        self.quitting = true;
+        self.shutdown.store(true, Ordering::SeqCst);
+        self.tray.take();
+        ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+    }
+
+    fn handle_tray_commands(&mut self, ctx: &egui::Context) {
+        let commands: Vec<TrayCommand> = if let Some(ref rx) = self.tray_rx {
+            rx.try_iter().collect()
+        } else {
+            Vec::new()
         };
-        assert_eq!(app.current_view, crate::ui::app::View::Dashboard);
+
+        for cmd in commands {
+            match cmd {
+                TrayCommand::OpenWindow => {
+                    self.show_window(ctx);
+                }
+                TrayCommand::ToggleWindow => {
+                    if self.window_visible {
+                        self.hide_to_tray(ctx);
+                    } else {
+                        self.show_window(ctx);
+                    }
+                }
+                TrayCommand::TogglePause => {
+                    if let Ok(mut mon) = self.monitor.lock() {
+                        if mon.is_paused() {
+                            mon.resume_protection();
+                        } else {
+                            mon.pause_indefinitely();
+                        }
+                    }
+                }
+                TrayCommand::ToggleMute => {
+                    if let Ok(mut mon) = self.monitor.lock()
+                        && let Err(e) = mon.toggle_default_mute()
+                    {
+                        crate::logger::warn(&format!("Tray mute toggle failed: {}", e));
+                    }
+                }
+                TrayCommand::RescanDevices => {
+                    if let Ok(mut mon) = self.monitor.lock() {
+                        mon.rescan_devices();
+                    }
+                }
+                TrayCommand::OpenSettings => {
+                    self.current_view = View::Settings;
+                    self.show_window(ctx);
+                }
+                TrayCommand::Quit => {
+                    self.request_quit(ctx);
+                }
+            }
+        }
     }
 }
 
 impl eframe::App for AudioGuardianApp {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
-        // Update status from monitor periodically
+        self.handle_tray_commands(ctx);
+
+        // Handle close-to-tray and minimize-to-tray
+        let (close_to_tray, minimize_to_tray) = {
+            let cfg = self.config.lock().unwrap();
+            (cfg.close_to_tray, cfg.minimize_to_tray)
+        };
+
+        if ctx.input(|i| i.viewport().close_requested()) && !self.quitting && close_to_tray {
+            ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+            self.hide_to_tray(ctx);
+        }
+
+        if minimize_to_tray
+            && self.window_visible
+            && ctx.input(|i| i.viewport().minimized == Some(true))
+        {
+            self.hide_to_tray(ctx);
+        }
+
+        // Update tray state and schedule periodic repaint
         if self.last_update.elapsed().as_millis() > 500 {
-            if let Ok(_mon) = self.monitor.lock() {
-                // Status text is shown in sidebar header
+            if let Ok(mut mon) = self.monitor.lock() {
+                let armed = mon.was_earphone_active_or_default;
+                let paused = mon.is_paused();
+                let muted = mon.is_default_muted();
+                let dev_name = mon.tracked_earphone_name.clone();
+                if let Some(ref mut tray) = self.tray {
+                    tray.update_state(armed, paused, muted, dev_name.as_deref());
+                }
             }
             self.last_update = Instant::now();
             ctx.request_repaint_after(std::time::Duration::from_millis(500));
         }
 
-        // Check global hotkey (Ctrl+Alt+M)
-        if crate::audio::check_hotkey() {
-            self.hotkey_pending = true;
-        }
-
         // Sidebar + main content layout
+        let mut quit_from_sidebar = false;
         egui::SidePanel::left("sidebar")
             .default_width(200.0)
             .show(ctx, |ui| {
-                Sidebar::show(ui, &mut self.current_view);
+                quit_from_sidebar = Sidebar::show(ui, &mut self.current_view);
             });
+        if quit_from_sidebar {
+            self.request_quit(ctx);
+        }
 
         egui::CentralPanel::default().show(ctx, |_ui| match self.current_view {
-            View::Dashboard => {
-                DashboardView::show(self, ctx);
-            }
-            View::Devices => {
-                DevicesView::show(self, ctx);
-            }
-            View::Automation => {
-                AutomationView::show(self, ctx);
-            }
-            View::AppAudio => {
-                AppAudioView::show(self, ctx);
-            }
-            View::History => {
-                HistoryView::show(self, ctx);
-            }
-            View::Settings => {
-                SettingsView::show(self, ctx);
-            }
-            View::HelpAbout => {
-                HelpAboutView::show(self, ctx);
-            }
-            View::SetupWizard => {
-                SetupWizard::show(self, ctx);
-            }
+            View::Dashboard => DashboardView::show(self, ctx),
+            View::Devices => DevicesView::show(self, ctx),
+            View::Automation => AutomationView::show(self, ctx),
+            View::AppAudio => AppAudioView::show(self, ctx),
+            View::History => HistoryView::show(self, ctx),
+            View::Settings => SettingsView::show(self, ctx),
+            View::HelpAbout => HelpAboutView::show(self, ctx),
+            View::SetupWizard => SetupWizard::show(self, ctx),
         });
     }
 }

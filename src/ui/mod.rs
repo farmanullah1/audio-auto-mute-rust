@@ -11,7 +11,7 @@ pub use theme::{
     RADIUS_SM, SIDEBAR_ACTIVE, SIDEBAR_BG, SPACE_L, SPACE_M, SPACE_S, SPACE_XL, SPACE_XS,
     SPACE_XXL, SUCCESS_COLOR, WARNING_COLOR, apply_theme, card_frame, hint_text, section_heading,
 };
-pub use tray::TrayManager;
+pub use tray::{TrayCommand, TrayManager};
 pub use views::{
     AppAudioView, AutomationView, DashboardView, DevicesView, HelpAboutView, HistoryView,
     SettingsView, SetupWizard,

@@ -191,10 +191,39 @@ fn settings_battery_alerts(ui: &mut egui::Ui, app: &mut AudioGuardianApp) {
 fn settings_system(ui: &mut egui::Ui, app: &mut AudioGuardianApp) {
     let config = app.config.lock().unwrap();
     let start_on_boot = config.start_on_boot;
+    let minimize_to_tray = config.minimize_to_tray;
+    let close_to_tray = config.close_to_tray;
     let quiet_hours_enabled = config.quiet_hours_enabled;
     let quiet_hours_start = config.quiet_hours_start.clone();
     let quiet_hours_end = config.quiet_hours_end.clone();
     drop(config);
+
+    let mut min_tray = minimize_to_tray;
+    if ui
+        .checkbox(&mut min_tray, "Minimize to System Tray")
+        .changed()
+    {
+        let mut cfg = app.config.lock().unwrap();
+        cfg.minimize_to_tray = min_tray;
+        let _ = cfg.save();
+    }
+    hint_text(ui, "Hide the window to the system tray when minimized.");
+
+    let mut close_tray = close_to_tray;
+    if ui
+        .checkbox(&mut close_tray, "Close Window to System Tray")
+        .changed()
+    {
+        let mut cfg = app.config.lock().unwrap();
+        cfg.close_to_tray = close_tray;
+        let _ = cfg.save();
+    }
+    hint_text(
+        ui,
+        "Keep Audio Guardian running in the tray when clicking the window close button. Use Tray -> Quit or Sidebar -> Quit to exit completely.",
+    );
+
+    ui.separator();
 
     let mut boot = start_on_boot;
     if ui.checkbox(&mut boot, "Start on Windows Boot").changed() {

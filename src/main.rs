@@ -2,18 +2,24 @@ use audio_auto_mute_rust::audio::{AudioAutoMuteMonitor, check_hotkey, start_hotk
 use audio_auto_mute_rust::cli::Cli;
 use audio_auto_mute_rust::config::Config;
 use audio_auto_mute_rust::logger::setup_logger;
-use audio_auto_mute_rust::ui::{AudioGuardianApp, tray::TrayManager};
+use audio_auto_mute_rust::ui::AudioGuardianApp;
 use audio_auto_mute_rust::updater::check_and_notify;
 use clap::Parser;
 use eframe::egui;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
+use windows::Win32::Foundation::{CloseHandle, ERROR_ALREADY_EXISTS, GetLastError, HANDLE};
 use windows::Win32::Media::Audio::IMMDeviceEnumerator;
 use windows::Win32::System::Com::{
     CLSCTX_ALL, COINIT_MULTITHREADED, CoCreateInstance, CoInitializeEx, CoUninitialize,
 };
 use windows::Win32::System::Console::SetConsoleCtrlHandler;
+use windows::Win32::System::Threading::CreateMutexW;
+use windows::Win32::UI::WindowsAndMessaging::{
+    FindWindowW, SW_RESTORE, SetForegroundWindow, ShowWindow,
+};
+use windows::core::w;
 
 static SHUTDOWN: AtomicBool = AtomicBool::new(false);
 
@@ -39,9 +45,23 @@ fn main() {
     let _ = check_and_notify(env!("CARGO_PKG_VERSION"));
 
     if cli.gui {
+        let _instance_guard = match acquire_single_instance() {
+            Ok(guard) => guard,
+            Err(msg) => {
+                eprintln!("{}", msg);
+                unsafe { CoUninitialize() };
+                return;
+            }
+        };
         run_gui(config, cli);
+        unsafe {
+            CoUninitialize();
+        }
     } else if cli.list_devices {
         run_list_devices();
+        unsafe {
+            CoUninitialize();
+        }
     } else if cli.test_mute {
         let result = audio_auto_mute_rust::audio::mute::run_test_mute();
         unsafe {
@@ -54,6 +74,14 @@ fn main() {
             CoUninitialize();
         }
     } else {
+        let _instance_guard = match acquire_single_instance() {
+            Ok(guard) => guard,
+            Err(msg) => {
+                eprintln!("{}", msg);
+                unsafe { CoUninitialize() };
+                return;
+            }
+        };
         run_headless(config, cli);
         unsafe {
             CoUninitialize();
@@ -106,17 +134,95 @@ fn run_gui(config: Config, cli: Cli) {
     let config_clone = Arc::clone(&config);
     let monitor_clone = Arc::clone(&monitor);
     let cli_clone = cli;
-    let tray_manager = TrayManager::new(monitor_clone.clone());
-    tray_manager.spawn();
+    let shutdown = Arc::new(AtomicBool::new(false));
+    let worker_shutdown = Arc::clone(&shutdown);
+    let worker_monitor = Arc::clone(&monitor);
+    let poll_interval = {
+        let cfg = config.lock().unwrap();
+        Duration::from_secs_f64(cfg.poll_interval_secs.max(0.25))
+    };
 
+    let worker_handle = std::thread::Builder::new()
+        .name("audio-monitor-worker".to_string())
+        .spawn(move || {
+            unsafe {
+                let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
+            }
+            while !worker_shutdown.load(Ordering::SeqCst) {
+                if check_hotkey()
+                    && let Ok(mon) = worker_monitor.lock()
+                    && let Err(e) = mon.handle_hotkey()
+                {
+                    tracing::warn!("Hotkey toggle error: {}", e);
+                }
+
+                if let Ok(mut mon) = worker_monitor.lock()
+                    && let Err(e) = mon.heartbeat_check()
+                {
+                    audio_auto_mute_rust::logger::debug(&format!("Heartbeat note: {}", e));
+                }
+
+                let step = Duration::from_millis(200);
+                let mut slept = Duration::ZERO;
+                while slept < poll_interval && !worker_shutdown.load(Ordering::SeqCst) {
+                    std::thread::sleep(step.min(poll_interval - slept));
+                    slept += step;
+                }
+            }
+            unsafe {
+                CoUninitialize();
+            }
+        })
+        .ok();
+
+    let app_shutdown = Arc::clone(&shutdown);
     let _ = eframe::run_native(
         "Audio Guardian Rust",
         native_options,
         Box::new(move |cc| {
-            let app = AudioGuardianApp::new(cc, config_clone, monitor_clone, cli_clone);
+            let app =
+                AudioGuardianApp::new(cc, config_clone, monitor_clone, cli_clone, app_shutdown);
             Ok(Box::new(app))
         }),
     );
+
+    shutdown.store(true, Ordering::SeqCst);
+    if let Some(handle) = worker_handle {
+        let _ = handle.join();
+    }
+}
+
+struct SingleInstanceGuard(HANDLE);
+
+impl Drop for SingleInstanceGuard {
+    fn drop(&mut self) {
+        unsafe {
+            let _ = CloseHandle(self.0);
+        }
+    }
+}
+
+fn acquire_single_instance() -> Result<SingleInstanceGuard, String> {
+    let handle = unsafe { CreateMutexW(None, false, w!("Local\\AudioGuardianRustSingleInstance")) }
+        .map_err(|e| format!("Failed to create single-instance mutex: {}", e))?;
+
+    if unsafe { GetLastError() } == ERROR_ALREADY_EXISTS {
+        unsafe {
+            let _ = CloseHandle(handle);
+            if let Ok(hwnd) = FindWindowW(None, w!("Audio Guardian Rust"))
+                && !hwnd.0.is_null()
+            {
+                let _ = ShowWindow(hwnd, SW_RESTORE);
+                let _ = SetForegroundWindow(hwnd);
+            }
+        }
+        return Err(
+            "Audio Guardian Rust is already running. Brought existing window to front if visible."
+                .to_string(),
+        );
+    }
+
+    Ok(SingleInstanceGuard(handle))
 }
 
 fn run_list_devices() {

@@ -9,7 +9,8 @@ use crate::ui::theme::{PRIMARY_COLOR, RADIUS_SM, SPACE_M, SPACE_S, SPACE_XL};
 pub struct Sidebar;
 
 impl Sidebar {
-    pub fn show(ui: &mut eframe::egui::Ui, current_view: &mut View) {
+    pub fn show(ui: &mut eframe::egui::Ui, current_view: &mut View) -> bool {
+        let mut quit_requested = false;
         ui.set_min_width(200.0);
         ui.vertical(|ui| {
             // App header at top of sidebar
@@ -50,10 +51,10 @@ impl Sidebar {
 
             // Bottom actions
             if ui.button("Quit").clicked() {
-                ui.ctx()
-                    .send_viewport_cmd(eframe::egui::ViewportCommand::Close);
+                quit_requested = true;
             }
         });
+        quit_requested
     }
 }
 

@@ -32,6 +32,8 @@ pub enum AudioEventType {
     ChargingStarted,
     ChargingStopped,
     LowBatteryWarning,
+    ProtectionPaused,
+    ProtectionResumed,
 }
 
 pub struct AudioAutoMuteMonitor {
@@ -62,6 +64,8 @@ pub struct AudioAutoMuteMonitor {
     pub last_battery_check_time: Instant,
     pub warned_low_battery: HashMap<String, u32>,
     pub was_charging: Option<bool>,
+    pub paused_indefinitely: bool,
+    pub paused_until: Option<std::time::Instant>,
     pub current_profile: Option<DeviceProfile>,
     pub app_specific_mute_enabled: bool,
     pub app_mute_processes: Vec<String>,
@@ -123,6 +127,8 @@ impl AudioAutoMuteMonitor {
             history_start: None,
             last_disconnect_time: None,
             last_reconnect_time: None,
+            paused_until: None,
+            paused_indefinitely: false,
         })
     }
 
@@ -196,6 +202,12 @@ impl AudioAutoMuteMonitor {
                     if last_warned.is_none() || *v < *last_warned.unwrap() - 5 {
                         logger::warn(&format!("WARNING: {} battery is low: {}%", label, v));
                         self.warned_low_battery.insert(label.to_string(), *v);
+                        self.record_event(
+                            AudioEventType::LowBatteryWarning,
+                            self.tracked_earphone_id.clone(),
+                            self.tracked_earphone_name.clone(),
+                            format!("{} battery is low ({}%)", label, v),
+                        );
                         show_desktop_notification(
                             "Audio Guardian - Low Battery",
                             &format!("{} battery is at {}%", label, v),
@@ -495,16 +507,17 @@ impl AudioAutoMuteMonitor {
             false
         };
 
-        let tracked_str = self.tracked_earphone_id.as_deref().unwrap_or("");
-
-        // Quiet hours: skip auto-mute during scheduled quiet period
-        let cfg = self.config.lock().unwrap();
-        if cfg.quiet_hours_enabled
-            && crate::config::is_quiet_hours(&cfg.quiet_hours_start, &cfg.quiet_hours_end)
-        {
+        // Manual pause override: skip automatic transitions while paused
+        if self.is_paused() {
             return Ok(());
         }
-        drop(cfg);
+
+        // Quiet hours: skip auto-mute during scheduled quiet period
+        if self.is_quiet_hours_active() {
+            return Ok(());
+        }
+
+        let tracked_str = self.tracked_earphone_id.as_deref().unwrap_or("");
 
         // CASE 1: EARPHONES DISCONNECTED (Scenario A)
         if self.was_earphone_active_or_default && !earphone_active {
@@ -596,6 +609,21 @@ impl AudioAutoMuteMonitor {
                 self.last_default_id = Some(cur_def_id.clone());
                 self.last_default_name = Some(cur_def_name.clone());
 
+                self.record_event(
+                    AudioEventType::Disconnected,
+                    self.tracked_earphone_id.clone(),
+                    self.tracked_earphone_name.clone(),
+                    format!("Earphones disconnected; switched to '{}'", cur_def_name),
+                );
+                if self.effective_mute_new_default_only() || self.mute_all_non_earphone {
+                    self.record_event(
+                        AudioEventType::Muted,
+                        Some(cur_def_id.clone()),
+                        Some(cur_def_name.clone()),
+                        format!("Muted '{}' on earphone disconnect", cur_def_name),
+                    );
+                }
+
                 self.battery_info.is_live = false;
                 logger::info(&format!(
                     "Earphones disconnected. Battery values marked as last known: {}",
@@ -644,6 +672,15 @@ impl AudioAutoMuteMonitor {
             self.was_earphone_active_or_default = true;
             logger::info(
                 "[ARMED] Earphones are active. Laptop speakers will be muted if disconnected.",
+            );
+            self.record_event(
+                AudioEventType::Reconnected,
+                self.tracked_earphone_id.clone(),
+                self.tracked_earphone_name.clone(),
+                format!(
+                    "Earphones '{}' reconnected",
+                    self.tracked_earphone_name.as_deref().unwrap_or("Unknown")
+                ),
             );
 
             if self.battery_monitoring_enabled {
@@ -718,7 +755,8 @@ impl AudioAutoMuteMonitor {
 
         self.process_state_transition("Heartbeat sync", None)?;
 
-        // Charging awareness: auto-unmute when charging starts while in standby
+        // Charging awareness: auto-unmute owned endpoints when charging starts while in standby
+        let auto_unmute_on_charging = self.config.lock().unwrap().auto_unmute_on_charging;
         let is_charging = self
             .battery_info
             .charging_overall
@@ -727,21 +765,46 @@ impl AudioAutoMuteMonitor {
             .or(self.battery_info.charging_case)
             .unwrap_or(false);
         let was_charging = self.was_charging.replace(is_charging);
-        if was_charging != Some(is_charging) && is_charging && !self.was_earphone_active_or_default
+        if was_charging != Some(is_charging) {
+            let evt_type = if is_charging {
+                AudioEventType::ChargingStarted
+            } else {
+                AudioEventType::ChargingStopped
+            };
+            self.record_event(
+                evt_type,
+                self.tracked_earphone_id.clone(),
+                self.tracked_earphone_name.clone(),
+                if is_charging {
+                    "Earphone/case charging started".to_string()
+                } else {
+                    "Earphone/case charging stopped".to_string()
+                },
+            );
+        }
+        if auto_unmute_on_charging
+            && was_charging != Some(is_charging)
+            && is_charging
+            && !self.was_earphone_active_or_default
+            && !self.is_paused()
+            && !self.is_quiet_hours_active()
+            && !self.saved_device_states.is_empty()
         {
-            logger::info("Charging started while in standby - auto-unmuting audio");
-            let (def_id, _) = get_default_render_device(&self.enumerator);
-            if let Some(ref id) = def_id {
-                let handle = get_endpoint_volume(&self.enumerator, id);
-                if let Some(vol) = handle {
-                    let _ = vol.SetMute(false);
-                    let _ = vol.SetMasterVolumeLevelScalar(0.5);
-                    self.was_earphone_active_or_default = true;
-                    show_desktop_notification(
-                        "Audio Guardian",
-                        "Charging detected - audio restored",
-                    );
+            logger::info("Charging started while in standby - restoring app-muted audio");
+            let mut restored_any = false;
+            for dev_id in self.saved_device_states.keys().cloned().collect::<Vec<_>>() {
+                if restore_endpoint(&dev_id, &mut self.saved_device_states) {
+                    restored_any = true;
                 }
+            }
+            if restored_any {
+                self.record_event(
+                    AudioEventType::Unmuted,
+                    self.tracked_earphone_id.clone(),
+                    self.tracked_earphone_name.clone(),
+                    "Charging detected - restored app-muted audio".to_string(),
+                );
+                show_desktop_notification("Audio Guardian", "Charging detected - audio restored");
             }
         }
 
@@ -781,6 +844,166 @@ impl AudioAutoMuteMonitor {
             }
         }
         Ok(())
+    }
+
+    pub fn record_event(
+        &mut self,
+        event_type: AudioEventType,
+        device_id: Option<String>,
+        device_name: Option<String>,
+        reason: String,
+    ) {
+        const MAX_EVENTS: usize = 500;
+        self.events.push(AudioEvent {
+            timestamp: Instant::now(),
+            event_type,
+            device_id,
+            device_name,
+            reason,
+        });
+        if self.events.len() > MAX_EVENTS {
+            let drain_count = self.events.len() - MAX_EVENTS;
+            self.events.drain(0..drain_count);
+        }
+    }
+
+    pub fn pause_for(&mut self, duration: std::time::Duration) {
+        self.paused_until = Some(Instant::now() + duration);
+        self.paused_indefinitely = false;
+        logger::info(&format!(
+            "Protection paused for {} minutes",
+            duration.as_secs() / 60
+        ));
+        self.record_event(
+            AudioEventType::ProtectionPaused,
+            self.tracked_earphone_id.clone(),
+            self.tracked_earphone_name.clone(),
+            format!("Paused by user for {} minutes", duration.as_secs() / 60),
+        );
+    }
+
+    pub fn pause_indefinitely(&mut self) {
+        self.paused_until = None;
+        self.paused_indefinitely = true;
+        logger::info("Protection paused indefinitely by user");
+        self.record_event(
+            AudioEventType::ProtectionPaused,
+            self.tracked_earphone_id.clone(),
+            self.tracked_earphone_name.clone(),
+            "Paused indefinitely by user".to_string(),
+        );
+    }
+
+    pub fn resume_protection(&mut self) {
+        let was_paused = self.paused_indefinitely || self.paused_until.is_some();
+        self.paused_until = None;
+        self.paused_indefinitely = false;
+        if was_paused {
+            logger::info("Protection resumed by user");
+            self.record_event(
+                AudioEventType::ProtectionResumed,
+                self.tracked_earphone_id.clone(),
+                self.tracked_earphone_name.clone(),
+                "Protection resumed".to_string(),
+            );
+        }
+    }
+
+    pub fn is_paused(&mut self) -> bool {
+        if self.paused_indefinitely {
+            return true;
+        }
+        if let Some(until) = self.paused_until {
+            if Instant::now() < until {
+                return true;
+            }
+            self.paused_until = None;
+            logger::info("Timed protection pause expired; resuming automatic protection");
+            self.record_event(
+                AudioEventType::ProtectionResumed,
+                self.tracked_earphone_id.clone(),
+                self.tracked_earphone_name.clone(),
+                "Timed pause expired; resumed".to_string(),
+            );
+        }
+        false
+    }
+
+    pub fn pause_remaining(&self) -> Option<std::time::Duration> {
+        if self.paused_indefinitely {
+            return None;
+        }
+        self.paused_until
+            .and_then(|until| until.checked_duration_since(Instant::now()))
+    }
+
+    pub fn is_quiet_hours_active(&self) -> bool {
+        let cfg = self.config.lock().unwrap();
+        cfg.quiet_hours_enabled
+            && crate::config::is_quiet_hours(&cfg.quiet_hours_start, &cfg.quiet_hours_end)
+    }
+
+    pub fn rescan_devices(&mut self) {
+        let cfg = self.config.lock().unwrap();
+        self.target_earphone_name = cfg.earphone_device_name.clone();
+        self.target_earphone_id = cfg.earphone_device_id.clone();
+        drop(cfg);
+
+        let (id, name) = discover_tracked_earphone(
+            &self.enumerator,
+            self.target_earphone_name.as_deref(),
+            self.target_earphone_id.as_deref(),
+        );
+        self.tracked_earphone_id = id;
+        self.tracked_earphone_name = name;
+        if let Some(ref dev_id) = self.tracked_earphone_id {
+            let active = is_device_active(&self.enumerator, dev_id);
+            let (def_id, _) = get_default_render_device(&self.enumerator);
+            let is_default = def_id.as_ref() == Some(dev_id);
+            self.was_earphone_active_or_default = active || is_default;
+        } else {
+            self.was_earphone_active_or_default = false;
+        }
+        if self.battery_monitoring_enabled {
+            self.refresh_battery(true);
+        }
+    }
+
+    pub fn is_default_muted(&self) -> Option<bool> {
+        let (def_id, _) = get_default_render_device(&self.enumerator);
+        let id = def_id?;
+        let handle = get_endpoint_volume(&self.enumerator, &id)?;
+        handle.GetMute().ok()
+    }
+
+    pub fn toggle_default_mute(&mut self) -> Result<bool, String> {
+        let (def_id, def_name) = get_default_render_device(&self.enumerator);
+        let id = def_id.ok_or_else(|| "No default audio output device found".to_string())?;
+        let name = def_name.unwrap_or_else(|| "Default Output".to_string());
+        let handle = get_endpoint_volume(&self.enumerator, &id)
+            .ok_or_else(|| format!("Could not access volume control for '{}'", name))?;
+        let currently_muted = handle
+            .GetMute()
+            .map_err(|e| format!("Failed to read mute state: {}", e))?;
+        let new_muted = !currently_muted;
+        handle
+            .SetMute(new_muted)
+            .map_err(|e| format!("Failed to set mute state: {}", e))?;
+        self.record_event(
+            if new_muted {
+                AudioEventType::Muted
+            } else {
+                AudioEventType::Unmuted
+            },
+            Some(id),
+            Some(name.clone()),
+            format!(
+                "User toggled default output '{}': {}",
+                name,
+                if new_muted { "muted" } else { "unmuted" }
+            ),
+        );
+        Ok(new_muted)
     }
 
     fn effective_threshold(&self) -> u32 {
@@ -863,3 +1086,89 @@ pub fn register_callbacks(_enumerator: &IMMDeviceEnumerator) -> windows::core::R
 }
 
 pub fn unregister_callbacks() {}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::Duration;
+    use std::sync::Once;
+    use windows::Win32::System::Com::{COINIT_MULTITHREADED, CoInitializeEx};
+
+    static COM_INIT: Once = Once::new();
+
+    fn make_test_monitor() -> Option<AudioAutoMuteMonitor> {
+        COM_INIT.call_once(|| unsafe {
+            let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
+        });
+        AudioAutoMuteMonitor::new(&Config::default()).ok()
+    }
+
+    #[test]
+    fn test_pause_and_resume_lifecycle() {
+        let Some(mut mon) = make_test_monitor() else {
+            return;
+        };
+        assert!(!mon.is_paused());
+        assert!(mon.pause_remaining().is_none());
+
+        mon.pause_for(Duration::from_secs(60));
+        assert!(mon.is_paused());
+        assert!(mon.pause_remaining().is_some());
+
+        mon.resume_protection();
+        assert!(!mon.is_paused());
+        assert!(mon.pause_remaining().is_none());
+
+        mon.pause_indefinitely();
+        assert!(mon.is_paused());
+        assert!(mon.pause_remaining().is_none());
+
+        mon.resume_protection();
+        assert!(!mon.is_paused());
+    }
+
+    #[test]
+    fn test_low_battery_warning_hysteresis_and_event() {
+        let Some(mut mon) = make_test_monitor() else {
+            return;
+        };
+        mon.low_battery_warning_enabled = true;
+        mon.low_battery_threshold = 20;
+
+        let mut info = EarphoneBatteryInfo {
+            is_live: true,
+            left: Some(18),
+            ..Default::default()
+        };
+        mon.check_low_battery_warnings(&info);
+        assert_eq!(mon.warned_low_battery.get("Left earbud"), Some(&18));
+        assert!(
+            mon.events
+                .iter()
+                .any(|e| matches!(e.event_type, AudioEventType::LowBatteryWarning))
+        );
+
+        // Small drop (18 -> 15) should NOT re-warn (hysteresis of 5%)
+        let count_before = mon.events.len();
+        info.left = Some(15);
+        mon.check_low_battery_warnings(&info);
+        assert_eq!(mon.events.len(), count_before);
+        assert_eq!(mon.warned_low_battery.get("Left earbud"), Some(&18));
+
+        // Recovery above threshold + 5 clears warning
+        info.left = Some(30);
+        mon.check_low_battery_warnings(&info);
+        assert!(!mon.warned_low_battery.contains_key("Left earbud"));
+    }
+
+    #[test]
+    fn test_record_event_bounded() {
+        let Some(mut mon) = make_test_monitor() else {
+            return;
+        };
+        for i in 0..600 {
+            mon.record_event(AudioEventType::Muted, None, None, format!("event {}", i));
+        }
+        assert_eq!(mon.events.len(), 500);
+    }
+}
